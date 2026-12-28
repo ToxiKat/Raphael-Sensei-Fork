@@ -8,7 +8,7 @@ If you already installed the app, open `Raphael-Sensei.exe` and select a series.
 
 Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
 
-1. Open [Raphael Sensei Alpha 2](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.2). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.2-win-x64.zip`.
+1. Open [Raphael Sensei Alpha 3](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.3). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.3-win-x64.zip`.
 2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
 3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
 4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
@@ -28,6 +28,12 @@ git clone https://github.com/ganeshprasadt1de/Raphael-Sensei.git
 Set-Location Raphael-Sensei
 .\01_Setup.cmd
 ```
+
+## Library artwork
+
+The library shows a preview of each chapter. Click **Activity** to view the translation log.
+
+To use your own artwork, put JPEG files named `portrait1.jpg`, `portrait2.jpg` and so on in the `art` folder. Restart the app. Use the arrows to switch between portraits.
 
 ## Your first chapter
 

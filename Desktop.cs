@@ -13,16 +13,16 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.2")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.2")]
-class Shelf : Form {
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.3")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.3")]
+partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
     static readonly string root=File.Exists(Path.Combine(home,"desktop.mjs")) ? home : Path.Combine(home,"MangaLocal"); // Existing installations keep their books here.
     static readonly string books=Path.Combine(root,"books");
     static readonly JavaScriptSerializer json=new JavaScriptSerializer();
-    static readonly Color teal=Color.FromArgb(0,104,101);
-    static readonly Color ink=Color.FromArgb(25,36,51);
+    static readonly Color teal=Color.FromArgb(41,88,174);
+    static readonly Color ink=Color.FromArgb(22,35,62);
     readonly ComboBox titles=new ComboBox();
     readonly ComboBox lettering=new ComboBox();
     readonly ListBox chapters=new ListBox();
@@ -75,14 +75,14 @@ class Shelf : Form {
         try{action();}catch(Exception ex){MessageBox.Show(ex.Message,Brand,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
     public Shelf(){
-        Text=Brand;StartPosition=FormStartPosition.CenterScreen;
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text=Brand;StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",11);ForeColor=ink;BackColor=Color.FromArgb(244,247,249);
         Padding=new Padding(22);MinimumSize=new Size(780,600);Size=new Size(900,690);
         titles.DropDownStyle=ComboBoxStyle.DropDownList;titles.Width=440;titles.Margin=new Padding(3,8,12,3);
-        chapters.Dock=DockStyle.Fill;chapters.IntegralHeight=false;chapters.BorderStyle=BorderStyle.FixedSingle;
+        chapters.IntegralHeight=false;chapters.BorderStyle=BorderStyle.FixedSingle;
         chapters.Font=new Font("Segoe UI",13);chapters.ForeColor=ink;chapters.HorizontalScrollbar=true;
         status.AutoSize=true;status.Margin=new Padding(3,10,3,8);status.ForeColor=teal;
-        log.Dock=DockStyle.Fill;log.Multiline=true;log.Height=90;log.ReadOnly=true;
+        log.Multiline=true;log.Height=90;log.ReadOnly=true;
         log.BackColor=Color.White;log.ScrollBars=ScrollBars.Vertical;log.Font=new Font("Consolas",10);
         lettering.DropDownStyle=ComboBoxStyle.DropDownList;
         lettering.Width=168;lettering.Margin=new Padding(8,8,3,3);
@@ -95,9 +95,7 @@ class Shelf : Form {
             object value;
             if(settings.TryGetValue("lettering",out value)&&Convert.ToString(value)=="classic")lettering.SelectedIndex=1;
         }
-        Controls.Add(Stack(Caption("My library",21),Row(titles,create),
-            Row(add,run,input,lettering),status,Caption("Translated chapters",14),chapters,
-            Row(read,output,refresh),log));
+        StyleLibrary();
         titles.SelectedIndexChanged+=(s,e)=>Safe(Reload);
         chapters.SelectedIndexChanged+=(s,e)=>read.Enabled=Choice!=null;
         create.Click+=(s,e)=>Safe(NewSeries);
@@ -142,11 +140,14 @@ class Shelf : Form {
                (name.EndsWith("-fast")?"Fast":"Quality")+")";
     }
     void Reload(){
+        try{LoadChapters();}finally{ShowEmptyState();}
+    }
+    void LoadChapters(){
         var old=Choice;
-        chapters.Items.Clear();
+        ClearCovers();chapters.Items.Clear();
         read.Enabled=false;
         input.Enabled=output.Enabled=run.Enabled=Selected!=null&&!busy;
-        status.Text=Selected==null?"Create a series to start.":"Drop ZIP, CBZ or image files here to translate them into the selected series.";
+        status.Text=Selected==null?"Create a series to start.":"Drop a ZIP, CBZ or image here to translate it.";
         if(Selected==null)return;
         var dir=Path.Combine(Selected.Folder,"output");
         if(!Directory.Exists(dir))return;
@@ -170,7 +171,7 @@ class Shelf : Form {
         }
     }
     void NewSeries(){
-        using(var dialog=new Form{Text=Brand+"   /   New series",Font=Font,ClientSize=new Size(440,136),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+        using(var dialog=new Form{Icon=this.Icon,Text=Brand+"   /   New series",Font=Font,ClientSize=new Size(440,136),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
             var field=new TextBox{Width=390,Left=20,Top=20,MaxLength=120};
             var ok=ActionButton("Create",true);ok.Location=new Point(20,68);ok.DialogResult=DialogResult.OK;
             dialog.Controls.AddRange(new Control[]{field,ok});dialog.AcceptButton=ok;
@@ -219,7 +220,7 @@ class Shelf : Form {
         busy=true;
         lettering.Enabled=create.Enabled=titles.Enabled=add.Enabled=run.Enabled=refresh.Enabled=input.Enabled=output.Enabled=false;
         status.Text="Translating into "+Selected.Title+". You can read saved pages while you wait.";
-        log.Clear();
+        log.Clear();log.Visible=true;
         var worker=new System.ComponentModel.BackgroundWorker();
         worker.DoWork+=(s,e)=>{
             using(var p=new Process{StartInfo=start}){
@@ -252,7 +253,7 @@ class Shelf : Form {
             var last=File.ReadAllText(marker);
             index=Math.Max(0,Array.FindIndex(pages,f=>Path.GetFileName(f)==last));
         }
-        using(var view=new Form{Text=Brand+"   /   "+Selected.Title+"   /   "+Choice.Title,Font=Font,WindowState=FormWindowState.Maximized,BackColor=ink,KeyPreview=true,MinimumSize=new Size(650,430)}){
+        using(var view=new Form{Icon=this.Icon,Text=Brand+"   /   "+Selected.Title+"   /   "+Choice.Title,Font=Font,WindowState=FormWindowState.Maximized,BackColor=ink,KeyPreview=true,MinimumSize=new Size(650,430)}){
             var prev=ActionButton("Previous");var next=ActionButton("Next");var fit=ActionButton("Fit width");
             var close=ActionButton("Library");
             var count=Caption("",12);count.ForeColor=Color.White;

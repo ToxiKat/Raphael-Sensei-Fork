@@ -1,0 +1,198 @@
+﻿using System;
+using System.IO;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Linq;
+
+partial class Shelf {
+    static readonly Color muted=Color.FromArgb(78,98,133);
+    static readonly Color edge=Color.FromArgb(209,221,240);
+    static readonly Color pale=Color.FromArgb(232,241,255);
+    readonly Dictionary<string,Bitmap> covers=new Dictionary<string,Bitmap>();
+    readonly Panel portrait=new ArtPanel();
+    string[] portraits;
+    int artIndex;
+    Image artwork;
+    class ArtPanel : Panel {
+        public ArtPanel(){DoubleBuffered=true;ResizeRedraw=true;}
+    }
+    void ClearCovers(){
+        foreach(var b in covers.Values)b.Dispose();
+        covers.Clear();
+    }
+    void SetArt(int index){
+        Image next=null;
+        if(portraits.Length>0){
+            artIndex=(index+portraits.Length)%portraits.Length;
+            try{using(var img=Image.FromFile(portraits[artIndex]))next=new Bitmap(img);}
+            catch(IOException){}
+            catch(ArgumentException){}
+            catch(OutOfMemoryException){} // GDI+ also reports invalid image data this way.
+        }
+        if(next==null){
+            using(var stream=typeof(Shelf).Assembly.GetManifestResourceStream("Raphael.jpg"))
+            using(var img=Image.FromStream(stream))next=new Bitmap(img);
+        }
+        if(artwork!=null)artwork.Dispose();
+        artwork=next;portrait.Invalidate();
+    }
+    void PaintArt(object sender,PaintEventArgs e){
+        int w=portrait.Width,h=portrait.Height;
+        if(w<1||h<1)return;
+        var g=e.Graphics;g.Clear(ink);
+        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        if(artwork!=null){
+            float scale=Math.Max((float)w/artwork.Width,(float)h/artwork.Height);
+            float dw=artwork.Width*scale,dh=artwork.Height*scale;
+            g.DrawImage(artwork,(w-dw)*.5f,(h-dh)*.12f,dw,dh);
+        }
+        var fade=new Rectangle(0,h/2,w,h-h/2);
+        using(var brush=new LinearGradientBrush(new Rectangle(0,fade.Y-2,w,fade.Height+4),Color.FromArgb(0,ink),Color.FromArgb(252,ink),90f)){
+            brush.Blend=new Blend{Positions=new float[]{0,.35f,.7f,1},Factors=new float[]{0,.28f,.83f,1}};
+            g.FillRectangle(brush,fade);
+        }
+        int unit=Math.Max(18,Math.Min(40,(w-40)/9));
+        using(var title=new Font("Georgia",unit,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var small=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel)){
+            g.DrawString(Brand,title,Brushes.White,22,h-(portraits.Length>1?120:84));
+            if(portraits.Length>1)
+                g.DrawString((artIndex+1).ToString("00")+"   /   "+portraits.Length.ToString("00"),small,Brushes.White,25,h-56);
+        }
+    }
+    Button Arrow(string text,string name,int offset){
+        var b=new Button{Text=text,AccessibleName=name,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,
+            BackColor=ink,Font=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
+        b.FlatAppearance.BorderColor=Color.FromArgb(108,136,182);
+        b.Click+=(s,e)=>{SetArt(artIndex+offset);Safe(()=>File.WriteAllText(Path.Combine(root,"art","selection.txt"),artIndex.ToString()));};
+        portrait.Controls.Add(b);return b;
+    }
+    void DrawChapter(object sender,DrawItemEventArgs e){
+        if(e.Index<0||e.Index>=chapters.Items.Count)return;
+        var c=(Chapter)chapters.Items[e.Index];
+        var g=e.Graphics;
+        bool active=(e.State&DrawItemState.Selected)!=0;
+        var r=e.Bounds;
+        using(var brush=new SolidBrush(active?pale:Color.White))g.FillRectangle(brush,r);
+        if(active)using(var brush=new SolidBrush(teal))g.FillRectangle(brush,r.X,r.Y,4,r.Height);
+        int height=r.Height-16,width=height*7/10,off=r.Left+16;
+        string file=c.Files[0]; Bitmap cover;
+        if(!covers.TryGetValue(file,out cover)){
+            try{
+                using(var stream=File.OpenRead(file))
+                using(var original=Image.FromStream(stream)){
+                    cover=new Bitmap(width,height);
+                    using(var d=Graphics.FromImage(cover)){
+                        d.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        float ratio=Math.Max((float)width/original.Width,(float)height/original.Height);
+                        d.DrawImage(original,(width-original.Width*ratio)/2,0,original.Width*ratio,original.Height*ratio);
+                    }
+                    covers[file]=cover;
+                }
+            }catch(Exception){}
+        }
+        if(cover!=null)g.DrawImage(cover,off,r.Y+8,width,height);
+        int left=off+width+14;
+        int split=c.Title.LastIndexOf("    (",StringComparison.Ordinal);
+        string title=split<0?c.Title:c.Title.Substring(0,split);
+        string mode=split<0?"":c.Title.Substring(split+5).TrimEnd(')');
+        var flags=TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;
+        TextRenderer.DrawText(g,title,chapters.Font,new Rectangle(left,r.Y+8,r.Right-left-50,height/2),ink,flags);
+        TextRenderer.DrawText(g,c.Files.Length+(c.Files.Length==1?" page":" pages")+"    ·    "+mode,
+            Font,new Rectangle(left,r.Y+8+height/2,r.Right-left-50,height/2),muted,flags);
+        TextRenderer.DrawText(g,"›",chapters.Font,new Rectangle(r.Right-44,r.Y,30,r.Height),teal,flags);
+        using(var line=new Pen(edge))g.DrawLine(line,r.X,r.Bottom-1,r.Right,r.Bottom-1);
+        if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+    }
+    Label empty;
+    void ShowEmptyState(){
+        bool blank=chapters.Items.Count==0;
+        empty.Visible=blank;chapters.Visible=!blank;
+        read.BackColor=blank?edge:teal;
+        read.FlatAppearance.BorderColor=blank?edge:teal;
+    }
+    void StyleLibrary(){
+        SuspendLayout();Padding=Padding.Empty;BackColor=Color.FromArgb(246,249,255);
+        Font=new Font("Segoe UI",14,GraphicsUnit.Pixel);MinimumSize=new Size(850,640);
+        Size=new Size(Math.Min(1140,Screen.PrimaryScreen.WorkingArea.Width),Math.Min(780,Screen.PrimaryScreen.WorkingArea.Height));
+        int index=0;
+        var artDir=Path.Combine(root,"art");
+        portraits=Directory.Exists(artDir)
+            ?Directory.GetFiles(artDir,"portrait*.jpg").OrderBy(p=>SortKey(Path.GetFileName(p))).ToArray()
+            :new string[0];
+        var path=Path.Combine(root,"art","selection.txt");
+        if(File.Exists(path))int.TryParse(File.ReadAllText(path),out index);
+        SetArt(index>=0&&index<portraits.Length?index:0);
+        portrait.Paint+=PaintArt;
+        var prev=Arrow("‹","Previous artwork",-1);var next=Arrow("›","Next artwork",1);
+        prev.Visible=next.Visible=portraits.Length>1;
+        var head=Caption("My library",23);head.Font=new Font("Segoe UI",30,FontStyle.Bold,GraphicsUnit.Pixel);
+        var series=Caption("Series",10);
+        var chapter=Caption("Translated chapters",14);
+        var style=Caption("Lettering",10);
+        style.Font=series.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
+        chapter.Font=new Font("Segoe UI",19,FontStyle.Bold,GraphicsUnit.Pixel);
+        var details=ActionButton("Activity");
+        empty=new Label{Text="Import a chapter to start reading.",ForeColor=muted,BackColor=Color.White,
+            TextAlign=ContentAlignment.MiddleCenter};
+        var drop=new Panel{BackColor=pale,Cursor=Cursors.Hand,AccessibleName="Choose manga files"};
+        drop.Controls.AddRange(new Control[]{add,status});drop.Paint+=(s,e)=>{
+            using(var pen=new Pen(Color.FromArgb(116,155,214),1)){
+                pen.DashStyle=DashStyle.Dash;
+                e.Graphics.DrawRectangle(pen,0,0,drop.Width-1,drop.Height-1);
+            }
+        };
+        drop.Click+=(s,e)=>{if(add.Enabled)add.PerformClick();};
+        status.AutoSize=false;status.BackColor=pale;status.ForeColor=muted;
+        status.TextAlign=ContentAlignment.MiddleLeft;status.UseMnemonic=false;
+        status.Click+=(s,e)=>{if(add.Enabled)add.PerformClick();};status.Cursor=Cursors.Hand;
+        log.Visible=false;log.BorderStyle=BorderStyle.None;log.ForeColor=muted;
+        log.Font=new Font("Consolas",9);
+        titles.Font=lettering.Font=new Font("Segoe UI",15,GraphicsUnit.Pixel);
+        titles.FlatStyle=lettering.FlatStyle=FlatStyle.Flat;
+        chapters.DrawMode=DrawMode.OwnerDrawFixed;chapters.ItemHeight=82;chapters.HorizontalScrollbar=false;
+        chapters.BorderStyle=BorderStyle.None;chapters.Font=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel);
+        chapters.DrawItem+=DrawChapter;
+        foreach(var b in new[]{create,read,add,input,output,refresh,run,details}){
+            b.AutoSize=false;b.Padding=Padding.Empty;b.Cursor=Cursors.Hand;
+            b.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
+            bool primary=b==read||b==add;
+            b.FlatAppearance.BorderColor=primary?teal:edge;b.ForeColor=primary?Color.White:teal;
+            b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(31,68,145):pale;
+        }
+        create.Text="+  New series";
+        Controls.AddRange(new Control[]{head,create,series,style,titles,lettering,drop,
+            input,run,chapter,refresh,chapters,empty,read,output,details,log,portrait});
+        Action arrange=()=>{
+            int w=ClientSize.Width,h=ClientSize.Height;
+            int rail=Math.Min(w-587,Math.Min((int)(h*.69),w*36/100));
+            rail=Math.Max(0,rail);
+            int pad=w<960?20:32,x=rail+pad,right=w-pad,span=right-x;
+            portrait.SetBounds(0,0,rail,h);
+            prev.SetBounds(rail-109,h-66,36,36);next.SetBounds(rail-65,h-66,36,36);
+            head.Location=new Point(x,24);create.SetBounds(right-150,28,150,38);
+            series.Location=new Point(x,86);style.Location=new Point(right-186,86);
+            titles.SetBounds(x,111,span-201,32);lettering.SetBounds(right-185,111,185,32);
+            drop.SetBounds(x,158,span,86);add.SetBounds(16,21,187,44);
+            status.SetBounds(218,6,span-232,74);
+            run.SetBounds(x,259,173,36);input.SetBounds(x+182,259,128,36);
+            chapter.Location=new Point(x,320);refresh.SetBounds(right-100,318,100,34);
+            int footer=h-65-(log.Visible?Math.Min(92,h-532):0);
+            chapters.SetBounds(x,365,span,Math.Max(82,footer-382));empty.Bounds=chapters.Bounds;
+            ShowEmptyState();
+            read.SetBounds(x,footer,136,42);output.SetBounds(x+146,footer,148,42);
+            details.SetBounds(right-108,footer,108,42);
+            log.SetBounds(x,footer+52,span,Math.Max(25,h-footer-65));
+        };
+        details.Click+=(s,e)=>{log.Visible=!log.Visible;};
+        log.VisibleChanged+=(s,e)=>{details.Text=log.Visible?"Hide log":"Activity";arrange();};
+        log.TextChanged+=(s,e)=>{if(!busy&&log.TextLength>0)log.Visible=true;};
+
+
+        ClientSizeChanged+=(s,e)=>arrange();
+        Shown+=(s,e)=>arrange();
+        FormClosed+=(s,e)=>{ClearCovers();if(artwork!=null)artwork.Dispose();};
+        ResumeLayout();arrange();
+    }
+}
