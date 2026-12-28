@@ -91,7 +91,8 @@ async function trackGroup(group){
   const model=models?.magi||new Magi(modelDir,opts);
   if(models)models.magi=model;
   try{
-    for(const p of group){
+    for(const [i,p] of group.entries()){
+      progress(savedCount+i+1,'tracking characters');
       try{
         p.tracks=await model.extract(story.where,p.id,()=>makePage(p.files));
 
@@ -106,8 +107,15 @@ function pageLabel(files){
   const prefix=(!sub||sub.startsWith('..')||path.isAbsolute(sub)||fs.existsSync(path.join(path.dirname(files[0]),'.complete')))?'':sub.replace(/[\\/]/g,'_')+'-';
   return prefix+path.parse(files[0]).name+(files.length>1?'-joined':'');
 }
-let savedCount=0,jobTotal=0;
+let savedCount=0,jobTotal=0,readCount=0;
+// The desktop displays "Translating " lines even before the first page is saved.
+// Reading can be a full batch (plus a lookahead page) ahead of saving.
+const reportQuality=process.env.RAPHAEL_DESKTOP&&opts.review;
+function progress(page,stage){
+  if(reportQuality)console.log('Translating page '+page+' of '+jobTotal+' ('+stage+').');
+}
 async function prepare(files) {
+  progress(++readCount,'reading text');
   const id=idFor(files),label=pageLabel(files);
   console.log('Reading',path.basename(files[0]),files.length>1?' + '+(files.length-1)+' part(s)':'');
   const times={},start=performance.now(),page=await makePage(files);
@@ -277,13 +285,16 @@ async function batch(queue){
       let kept=0,stream,tracker,painter=Promise.resolve()
       const dir=fs.mkdtempSync(path.join(story.where,'.draft-')),job=path.join(dir,'batch.json');
       try{
-        const device=probe(opts),free=device?.free||0;
-        if(models&&!models.canPair(device)){
+        // On a cold start there is nothing to evict. Probe after OCR for
+        // the actual draft decision, before OCR only for retained models.
+        const free=models?0:probe(opts)?.free||0;
+        if((models?.session||models?.tx)&&!models.canPair(probe(opts))){
           await models.drop('session','tx')
           session=null
         }
         const draftOpts={...opts};
         const config={modelDir,opts:draftOpts,glossary:story.glossary}
+        if(reportQuality)config.progress={offset:savedCount,total:jobTotal}
         const parallel={...opts,threads:opts.shared,repairThreads:Math.min(opts.repairThreads,opts.threadBudget-opts.shared)}
         const budget=models?0:streamBudget(parallel,free)
         const script=here('lib','draft.mjs')
@@ -353,7 +364,10 @@ async function batch(queue){
             const {draft}=await import('./lib/draft.mjs')
             models.tx??=new Translator(modelDir,opts)
             await draft(job,undefined,models.tx)
-          }else execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
+          }else{
+            // File-based drafts must never share the desktop worker's open command pipe.
+            execFileSync(process.execPath,[script,job],{stdio:['ignore','inherit','inherit'],windowsHide:true})
+          }
         }
         const result=readJSON(job)
         if(result.items.length!==group.length)throw Error('Missing draft pages')
@@ -406,6 +420,7 @@ async function batch(queue){
             }
           }
           if(idFor(p.files)!==p.id)throw Error('Source changed during translation. Run again.');
+          progress(savedCount+1,'visual review');
           await finish(p,opts.nextPage?(group[i+1]||pending):undefined);
           if(models&&os.freemem()<6*2**30)await models.drop('tx','magi')
           p.page=null;p.det.seg=null;p.paint=null;
