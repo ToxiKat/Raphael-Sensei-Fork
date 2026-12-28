@@ -4,11 +4,11 @@ Raphael Sensei translates Japanese manga into English on Windows. It keeps a sep
 
 ## Install on Windows
 
-To upgrade, close the app. Copy the extracted files into your current folder. Keep your existing `settings.json`, `books`, `models` and `runtime`. Run `01_Setup.cmd` to verify the installation. For a separate install, run `01_Setup.cmd "C:\path\to\previous\installation"` from the new folder in Command Prompt. Setup can share verified model files on the same drive.
+To upgrade, close the app. Copy the extracted files into your current folder. Keep your existing `settings.json`, `books`, `models` and `runtime`. Run `01_Setup.cmd` to verify the installation. Setup checks adjacent Raphael Sensei and MangaLocal folders. For a previous installation elsewhere, run `01_Setup.cmd "C:\path\to\previous\installation"` from the new folder in Command Prompt. Setup can share verified model files on the same drive.
 
 Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
 
-1. Open [Raphael Sensei Alpha 4](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.4). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.4-win-x64.zip`.
+1. Open [Raphael Sensei Alpha 5](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.5). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.5-win-x64.zip`.
 2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
 3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
 4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
@@ -145,7 +145,7 @@ If the library looks empty, check that you opened the right installation and ser
 
 The app uses `adm-zip` for archives and `@napi-rs/canvas` for images and lettering. It runs models through `onnxruntime-node`, `node-llama-cpp` and llama.cpp. Setup downloads the weights separately.
 
-Index Translate drafts the English. Quality mode uses Qwen3 VL to check the draft against the page. Magi matches visible characters to text. LaMa estimates what was behind the original lettering. Names, speakers, implied subjects and artwork can still be wrong. Check important passages against the original.
+Index Translate drafts the English. Quality mode uses Qwen3 VL to check the draft against the page. Magi matches visible characters to text. For sound effects, Quality compares several sizes and angles. The reviewer checks the English lettering against the source. Uncertain effects can stay in Japanese. LaMa estimates what was behind the original lettering. Names, speakers, implied subjects and artwork can still be wrong. Check important passages against the original.
 
 Setup can install a CUDA runtime for supported NVIDIA drivers. The Vulkan reviewer is also available. If the computer feels slow, set `overlapDraft`, `overlapTracking` and `overlapRepair` to `false` in `settings.json`. Restart the app after editing the file.
 

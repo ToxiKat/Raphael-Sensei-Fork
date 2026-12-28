@@ -6,7 +6,8 @@ import {streamBudget,draftStream} from './lib/draft-stream.mjs'
 import {localCUDA,reviewerFile} from './lib/accelerator.mjs'
 import {reread,readingVersion} from './lib/reread.mjs'
 import {canOverlap,prepareRepair,useRepair} from './lib/prepaint.mjs'
-import {captions} from './lib/captions.mjs'
+import {inspectEffects,proofEffects} from './lib/effect-review.mjs'
+import {captions,motion} from './lib/captions.mjs'
 import {margins} from './lib/margins.mjs'
 import {editPage} from './lib/editorial.mjs'
 import {reading,previous} from './lib/review.mjs'
@@ -174,6 +175,13 @@ async function finish(current,next,bench=false){
   }
   normalizeNames(blocks,story.glossary,opts.keepHonorifics);
   effects(blocks,story.fx,opts);
+  const effectOptions={...opts,tracks:current.tracks,session,gpuLayers:session?.layers};
+  if(opts.review&&opts.effects){
+    const start=performance.now();
+    try{await inspectEffects(page,blocks,story,id,effectOptions,motion);}
+    catch(e){console.warn('Effect analysis failed',e.message);}
+    times.effects=seconds(start);t+=performance.now()-start;
+  }
   const ready=current.paint&&await current.paint;
   const bg=useRepair(ready,blocks)||await clean(page,det,vision,bench?opts:{...opts,cacheDir:story.where,id});
   times.cleanup=seconds(t);t=performance.now();
@@ -182,11 +190,16 @@ async function finish(current,next,bench=false){
   for(const b of blocks){
     if(b.extra&&b.on&&b.h>2*b.w&&b.en.length<=6&&!b.layout)b.en=[...b.en].join('\n');
   }
-  if(opts.review&&opts.effects){const start=performance.now();await captions(page,blocks,story,id,{...opts,tracks:current.tracks,session,gpuLayers:session.layers});times.effects=seconds(start);t+=performance.now()-start;}
+  if(opts.review&&opts.effects){const start=performance.now();await captions(page,blocks,story,id,{...opts,tracks:current.tracks,session,gpuLayers:session.layers});times.effects+=seconds(start);t+=performance.now()-start;}
   const fixes=story.edits.get(id);
   const added=fixes?.blocks.filter(b=>b.manual&&b.box&&b.erase&&typeof b.en==='string'&&b.en.length<=900&&Array.isArray(b.flags)).slice(0,80)||[];
   blocks.push(...added);
   const strokes=Array.isArray(fixes?.strokes)?fixes.strokes:[];
+  if(opts.review&&opts.effects){
+    const start=performance.now();
+    await proofEffects(page,bg,blocks,story,id,effectOptions,strokes);
+    times.effects+=seconds(start);t+=performance.now()-start;
+  }
   const canvas=compose(page,bg,blocks,strokes);
   const name=label.slice(-82)+'-'+id.slice(0,7)+'-'+opts.profile;
   const proj={format:pageFormat,readingVersion:readingVersion(story.edits.get(id)),id,name,book:opts.book,profile:opts.profile,width:page.width,height:page.height,
@@ -223,7 +236,8 @@ function unprocessed(queue){
     if(!entry)return true;
     const base=path.join(outDir,pageLabel(files).slice(-82)+'-'+id.slice(0,7)+'-'+opts.profile);
     if(!fs.existsSync(base+'.png')||!fs.existsSync(base+'.json'))return true;
-    if(opts.html&&!fs.existsSync(base+'.html'))return true;\n    if(!opts.review)return false;
+    if(opts.html&&!fs.existsSync(base+'.html'))return true;
+    if(!opts.review)return false;
     try{
       const data=readJSON(base+'.json');
       return data.id!==id||data.scene?.status!=='automatic'||data.scene.subjectCheck==='failed';

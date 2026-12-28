@@ -18,8 +18,6 @@ echo Totals include models and reviewer files. Setup checks existing files first
 echo Supported NVIDIA systems can add 656.13 MB for Quality.
 echo Reserve 3 GB for the runtime, packages and setup files.
 set "RAPHAEL_REUSE=%~1"
-if not defined RAPHAEL_REUSE if exist "..\MangaLocal\assets.json" set "RAPHAEL_REUSE=..\MangaLocal"
-if not defined RAPHAEL_REUSE if exist "..\Raphael-Sensei\assets.json" set "RAPHAEL_REUSE=..\Raphael-Sensei"
 choice /C 123 /N /M "Choose 1, 2 or 3: "
 set "PICK=%ERRORLEVEL%"
 set "MODE=both"
@@ -33,15 +31,17 @@ if exist "%RT%\node.exe" if exist "%RT%\node_modules\npm\bin\npm-cli.js" (
   "%RT%\node.exe" -e "if(process.version!=='v24.24.0')process.exit(1)"
   if not errorlevel 1 goto modules
 )
-if not exist "runtime" mkdir "runtime"
+echo Checking previous releases for Node.js.
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File lib\recover.ps1
+if exist "%RT%\node.exe" if exist "%RT%\node_modules\npm\bin\npm-cli.js" if not errorlevel 1 goto modules
 if exist "runtime\node.zip" (
-  powershell.exe -NoProfile -NonInteractive -Command "if ((Get-FileHash -LiteralPath 'runtime\node.zip' -Algorithm SHA256).Hash -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') {exit 1}"
+  powershell.exe -NoProfile -NonInteractive -Command "if ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes('runtime\node.zip'))).Replace('-','') -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') {exit 1}"
   if not errorlevel 1 goto unpack
 )
 echo Fetching the portable Node.js runtime from nodejs.org
 curl.exe -q -fL --retry 4 --proto "=https" --proto-redir "=https" -o "runtime\node.zip" "https://nodejs.org/dist/%NVER%/node-%NVER%-win-x64.zip"
 if errorlevel 1 goto failed
-powershell.exe -NoProfile -NonInteractive -Command "if ((Get-FileHash -LiteralPath 'runtime\node.zip' -Algorithm SHA256).Hash -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') {exit 1}"
+powershell.exe -NoProfile -NonInteractive -Command "if ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes('runtime\node.zip'))).Replace('-','') -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') {exit 1}"
 if errorlevel 1 goto failed
 :unpack
 tar.exe -xf "runtime\node.zip" -C "runtime"
@@ -50,8 +50,14 @@ del "runtime\node.zip"
 :modules
 "%RT%\node.exe" lib/packages.mjs
 if not errorlevel 1 goto models
+"%RT%\node.exe" lib/recover.mjs packages
+if errorlevel 1 goto failed
+if exist node_modules if exist node_modules\adm-zip (
+  "%RT%\node.exe" lib/packages.mjs
+  if not errorlevel 1 goto models
+)
 echo Installing the packages listed in package-lock.json
-"%RT%\node.exe" "%RT%\node_modules\npm\bin\npm-cli.js" ci --ignore-scripts --include=optional --no-fund --no-audit --no-update-notifier
+"%RT%\node.exe" "%RT%\node_modules\npm\bin\npm-cli.js" ci --prefer-offline --ignore-scripts --include=optional --no-fund --no-audit --no-update-notifier
 if errorlevel 1 goto failed
 "%RT%\node.exe" lib/packages.mjs
 if errorlevel 1 goto failed
