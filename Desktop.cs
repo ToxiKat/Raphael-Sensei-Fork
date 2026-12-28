@@ -13,8 +13,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.2")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.10")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.3")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.11")]
 partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
@@ -378,16 +378,34 @@ partial class Shelf : Form {
     sealed class CanvasPage : Panel {
         public Bitmap Image;
         public Action<int> Turn;
+        public Action ToggleTools;
         public Action<int> Percent;
         float zoom=1, dx, dy;
         bool wide, moved;
         Point anchor;
         float startX,startY,slide;
         readonly Timer glide=new Timer{Interval=16};
-        bool CanSlide {get{return Image!=null&&Width+1>=Image.Width*ScaleForPage();}}
+        public Func<int,string> Neighbor;
+        public bool Reverse;
+        Bitmap adjacent;
+        string adjacentPath;
+        int side;
+        long lastMove;
+        float speed;
+        readonly Timer tap=new Timer{Interval=SystemInformation.DoubleClickTime};
+        int tapDirection;
+        bool CanSlide {get{return Image!=null&&zoom<=1.001&&Width+1>=Image.Width*ScaleForPage();}}
+        void ClearSlide(){
+            glide.Stop();slide=0;side=0;
+            if(adjacent!=null)adjacent.Dispose();
+            adjacent=null;adjacentPath=null;
+        }
         public CanvasPage(){
             DoubleBuffered=true;Dock=DockStyle.Fill;ResizeRedraw=true;TabStop=true;
-            glide.Tick+=(s,e)=>{slide*=.68f;if(Math.Abs(slide)<1){slide=0;glide.Stop();}Invalidate();};
+            SetStyle(ControlStyles.StandardDoubleClick,true);
+            tap.Interval=Math.Min(tap.Interval,300);
+            tap.Tick+=(s,e)=>{tap.Stop();if(tapDirection==0)ToggleTools();else Turn(tapDirection);};
+            glide.Tick+=(s,e)=>{slide*=.68f;if(Math.Abs(slide)<1)ClearSlide();Invalidate();};
         }
         float ScaleForPage(){
             float width=ClientSize.Width/(float)Image.Width;
@@ -402,56 +420,98 @@ partial class Shelf : Form {
             Percent((int)Math.Round(zoom*100));Invalidate();
         }
         public void Home(bool width){
-            wide=width;zoom=1;TopOfPage();
+            tap.Stop();Capture=false;ClearSlide();wide=width;zoom=1;TopOfPage();
         }
+        public void ScrollBy(float distance){dy-=distance;UpdateView();}
         public void TopOfPage(){dx=0;dy=float.MaxValue;UpdateView();}
         public void Zoom(float step,int x,int y){
             if(Image==null)return;
-            var old=zoom;zoom=Math.Max(.5f,Math.Min(8,zoom*step));
+            tap.Stop();ClearSlide();var old=zoom;zoom=Math.Max(.5f,Math.Min(8,zoom*step));
             dx=(dx-x)*zoom/old+x;dy=(dy-y)*zoom/old+y;UpdateView();Focus();
         }
-        public void ReloadImage(string file,bool keep){
+        static Bitmap Decode(string file){
             using(var stream=File.OpenRead(file))
-            using(var src=System.Drawing.Image.FromStream(stream)){
-                var old=Image;Image=new Bitmap(src);if(old!=null)old.Dispose();
-            }
+            using(var src=System.Drawing.Image.FromStream(stream))return new Bitmap(src);
+        }
+        public void ReloadImage(string file,bool keep,int direction){
+            tap.Stop();
+            var fresh=file==adjacentPath&&direction!=0?adjacent:Decode(file);
+            if(fresh==adjacent)adjacent=null;
+            var old=Image;Image=fresh;
+            float offset=slide;
+            ClearSlide();
+            if(direction!=0&&old!=null&&zoom<=1.001){
+                side=Reverse?direction:-direction;
+                adjacent=old;slide=offset-side*Width;glide.Start();
+            }else if(old!=null)old.Dispose();
             if(keep)UpdateView();else TopOfPage();
         }
         protected override void OnPaint(PaintEventArgs e){
             if(Image==null)return;
             var k=ScaleForPage();float w=Image.Width*k,h=Image.Height*k;
-            e.Graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            e.Graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
             e.Graphics.DrawImage(Image,(Width-w)/2+dx+slide,(Height-h)/2+dy,w,h);
+            if(adjacent!=null){
+                float aw=Width/(float)adjacent.Width;
+                float scale=(wide?aw:Math.Min(aw,Height/(float)adjacent.Height))*zoom;
+                float ww=adjacent.Width*scale,hh=adjacent.Height*scale;
+                e.Graphics.DrawImage(adjacent,(Width-ww)/2+slide+side*Width,Math.Max(0,(Height-hh)/2),ww,hh);
+            }
         }
         protected override void OnResize(EventArgs e){base.OnResize(e);UpdateView();}
         protected override void OnMouseDown(MouseEventArgs e){
-            if(e.Button!=MouseButtons.Left)return;
-            glide.Stop();slide=0;Focus();Capture=true;moved=false;anchor=e.Location;startX=dx;startY=dy;
+            if(e.Button!=MouseButtons.Left){Capture=false;return;}
+            tap.Stop();ClearSlide();Focus();speed=0;lastMove=Environment.TickCount;
+            if(e.Clicks>=2){
+                moved=true;Capture=false;
+                if(zoom>1.001||wide)Home(false);
+                else Zoom(Math.Max(2,1.4f*Width/(Image.Width*ScaleForPage())),e.X-Width/2,e.Y-Height/2);
+                return;
+            }
+            Capture=true;moved=false;anchor=e.Location;startX=dx;startY=dy;
         }
         protected override void OnMouseMove(MouseEventArgs e){
-            if(!Capture||e.Button!=MouseButtons.Left)return;
+            if(!Capture)return;
             int x=e.X-anchor.X,y=e.Y-anchor.Y;
             if(!moved&&Math.Abs(x)+Math.Abs(y)<5)return;
-            moved=true;dx=startX+x;dy=startY+y;slide=CanSlide&&Math.Abs(x)>Math.Abs(y)*2?x*.65f:0;UpdateView();
+            moved=true;dx=startX+x;dy=startY+y;
+            if(CanSlide&&Math.Abs(x)>Math.Abs(y)*1.4){
+                int wanted=-Math.Sign(x);
+                if(side!=wanted){
+                    ClearSlide();
+                    var f=Neighbor(Reverse?-wanted:wanted);
+                    if(f!=null)try{
+                        adjacent=Decode(f);adjacentPath=f;side=wanted;
+                    }catch(IOException){}catch(ArgumentException){}
+                }
+                var now=Environment.TickCount;
+                speed=(x-slide)/Math.Max(12f,now-lastMove);lastMove=now;
+                if(adjacent!=null)slide=Math.Min(Width,Math.Max(-Width,x));
+            }else if(slide!=0)ClearSlide();
+            UpdateView();
         }
         protected override void OnMouseUp(MouseEventArgs e){
             if(e.Button!=MouseButtons.Left||!Capture)return;
             Capture=false;
             int distance=e.X-anchor.X;
-            if(slide!=0)glide.Start();
-            if(CanSlide&&Math.Abs(distance)>Math.Max(55,Width/10)&&Math.Abs(distance)>Math.Abs(e.Y-anchor.Y)*2){
-                var old=Image;
-                Turn(distance<0?1:-1);
-                if(Image!=old)slide=-Math.Sign(distance)*Width*.25f;
-                glide.Start();return;
+            if(slide!=0){
+                bool flick=Environment.TickCount-lastMove<100&&speed*Math.Sign(distance)>.55;
+                int delta=Reverse?-side:side;
+                glide.Start();
+                if(Math.Sign(distance)==-side&&Math.Abs(distance)>(flick?35:Width*.32))Turn(delta);
+                return;
             }
-            if(!moved&&Math.Abs(e.X-anchor.X)+Math.Abs(e.Y-anchor.Y)<5)Turn(e.X<Width/2?-1:1);
+            if(!moved&&Math.Abs(distance)+Math.Abs(e.Y-anchor.Y)<5){
+                bool center=e.X>=Width*.3&&e.X<=Width*.7;
+                if(!center&&!CanSlide)return;
+                tapDirection=center?0:(e.X<Width/2?-1:1)*(Reverse?-1:1);tap.Start();
+            }
         }
         protected override void OnMouseWheel(MouseEventArgs e){
             if((ModifierKeys&Keys.Shift)==0)Zoom((float)Math.Pow(1.25,e.Delta/120.0),e.X-Width/2,e.Y-Height/2);
             else {dy+=e.Delta;UpdateView();}
         }
-        protected override void Dispose(bool disposing){if(disposing){glide.Dispose();if(Image!=null)Image.Dispose();}base.Dispose(disposing);}
+        protected override void Dispose(bool disposing){if(disposing){tap.Dispose();ClearSlide();glide.Dispose();if(Image!=null)Image.Dispose();}base.Dispose(disposing);}
     }
     sealed class StripPage : Panel {
         readonly Dictionary<int,Bitmap> images=new Dictionary<int,Bitmap>();
@@ -500,7 +560,9 @@ partial class Shelf : Form {
             pan=(pan+x-Math.Max(0,(Width-old)/2))*PageWidth/old-x;
             UpdateView();Focus();
         }
-        public void Reset(){scale=1;pan=0;Go(current);Focus();}
+        public void ScrollBy(double distance){scroll+=distance;UpdateView();}
+        public void ResetAt(int i){scale=1;pan=0;Go(i);Focus();}
+        public void Reset(){ResetAt(current);}
         int previousWidth;
         protected override void OnResize(EventArgs e){
             base.OnResize(e);
@@ -532,11 +594,13 @@ partial class Shelf : Form {
             else {scroll-=e.Delta;UpdateView();}
         }
         protected override void OnMouseDown(MouseEventArgs e){
-            if(e.Button!=MouseButtons.Left)return;
-            Focus();Capture=true;anchor=e.Location;originY=scroll;originX=pan;
+            if(e.Button!=MouseButtons.Left){Capture=false;return;}
+            Focus();
+            if(e.Clicks>=2){Capture=false;Zoom(scale>1.01?1/scale:2,e.X,e.Y);return;}
+            Capture=true;anchor=e.Location;originY=scroll;originX=pan;
         }
         protected override void OnMouseMove(MouseEventArgs e){
-            if(!Capture||e.Button!=MouseButtons.Left)return;
+            if(!Capture)return;
             scroll=originY+anchor.Y-e.Y;pan=originX+anchor.X-e.X;UpdateView();
         }
     }
@@ -546,10 +610,20 @@ partial class Shelf : Form {
         var pages=Choice.Files;
         var folder=Selected.Folder;
         var dir=Path.Combine(folder,"output");
-        var group=GroupName(pages[0]);
+        var suffix=pages[0].EndsWith("-fast.png")?"-fast.png":"-quality.png";
+        Func<string[]> scanPages=()=>Directory.GetFiles(dir,"*.png")
+            .Where(f=>f.EndsWith(suffix))
+            .OrderBy(f=>SortKey(Path.GetFileName(f)))
+            .GroupBy(GroupName).SelectMany(g=>g)
+            .Select(f=>{var edited=Path.Combine(dir,"edited",Path.GetFileName(f));return File.Exists(edited)?edited:f;}).ToArray();
         var marker=Path.Combine(folder,"reading.txt");
         var last=File.Exists(marker)?File.ReadAllText(marker):"";
         int index=Math.Max(0,Array.FindIndex(pages,f=>Path.GetFileName(f)==last));
+        var firstFile=Path.GetFileName(pages[index]);
+        pages=scanPages();
+        if(pages.Length==0)return;
+        index=Math.Max(0,Array.FindIndex(pages,f=>Path.GetFileName(f)==firstFile));
+        var title=Selected.Title;
         using(var view=new Form{Icon=this.Icon,Text=Brand+"   /   "+Selected.Title+"   /   "+Choice.Title,Font=Font,WindowState=FormWindowState.Maximized,BackColor=ink,KeyPreview=true,MinimumSize=new Size(650,430)}){
             var prev=ActionButton("Previous");var next=ActionButton("Next");var menu=ActionButton("View");
             var options=new ContextMenuStrip{ShowImageMargin=false,Font=Font};
@@ -564,6 +638,9 @@ partial class Shelf : Form {
             page.Percent=n=>level.Text=n+"%";
             var strip=new StripPage{Visible=false};
             var change=ActionButton("Continuous");
+            var reverse=new ToolStripMenuItem("Right to left"){CheckOnClick=true};
+            reverse.CheckedChanged+=(s,e)=>page.Reverse=reverse.Checked;
+            options.Items.Add(reverse);
             var theme=options.Items.Add(dark?"Light":"Dark");
             var body=new Panel{Dock=DockStyle.Fill};
             body.Controls.AddRange(new Control[]{page,strip});
@@ -576,6 +653,9 @@ partial class Shelf : Form {
                 button.MinimumSize=new Size(42,38);button.Size=new Size(42,38);button.Padding=new Padding(6,3,6,3);
             }
             tools.WrapContents=true;
+            page.ToggleTools=()=>tools.Visible=!tools.Visible;
+            page.ContextMenuStrip=strip.ContextMenuStrip=options;
+            options.Items.Add("Reset",null,(s,e)=>{tools.Visible=true;reset.PerformClick();});
             view.Controls.Add(Stack(tools,body));
             Action colors=()=>{
                 view.BackColor=dark?Color.FromArgb(13,20,34):Color.FromArgb(232,238,248);
@@ -587,20 +667,26 @@ partial class Shelf : Form {
                 theme.Text=dark?"Light":"Dark";
             };
             colors();theme.Click+=(s,e)=>{ToggleTheme();colors();};
-            strip.Position=(i,z)=>{
-                index=i;count.Text=(index+1)+" / "+pages.Length;level.Text=z+"%";
+            int first=-1,end=-1;
+            Action position=()=>{
+                if(first<0||index<first||index>=end){
+                    string group=GroupName(pages[index]);
+                    first=index;end=index+1;
+                    while(first>0&&GroupName(pages[first-1])==group)first--;
+                    while(end<pages.Length&&GroupName(pages[end])==group)end++;
+                    view.Text=Brand+"   /   "+title+"   /   "+group;
+                }
+                count.Text=(index-first+1)+" / "+(end-first);
                 prev.Enabled=index>0;next.Enabled=index<pages.Length-1;
             };
+            page.Neighbor=d=>index+d>=0&&index+d<pages.Length?pages[index+d]:null;
+            strip.Position=(i,z)=>{index=i;level.Text=z+"%";position();};
             Action<int,bool> show=(delta,rescan)=>Safe(()=>{
                 var list=pages;
                 int pos=Math.Min(pages.Length-1,Math.Max(0,index+delta));
                 var current=Path.GetFileName(pages[index]);
                 if(rescan){
-                    list=Directory.GetFiles(dir,"*.png").Where(f=>GroupName(f)==group&&Regex.IsMatch(f,@"-(quality|fast)\.png$"))
-                      .OrderBy(f=>SortKey(Path.GetFileName(f))).Select(f=>{
-                        var edit=Path.Combine(dir,"edited",Path.GetFileName(f));
-                        return File.Exists(edit)?edit:f;
-                      }).ToArray();
+                    list=scanPages();first=-1;
                     if(list.Length==0)throw new IOException("This chapter has no saved pages.");
                     pos=Array.FindIndex(list,f=>Path.GetFileName(f)==current);
                     if(pos<0)pos=Math.Min(index,list.Length-1);
@@ -614,14 +700,15 @@ partial class Shelf : Form {
                     }
                     strip.Focus();return;
                 }
-                page.ReloadImage(list[pos],rescan&&Path.GetFileName(list[pos])==current);
+                page.ReloadImage(list[pos],rescan&&Path.GetFileName(list[pos])==current,rescan?0:Math.Sign(pos-index));
                 pages=list;index=pos;
-                count.Text=(index+1)+" / "+pages.Length;
-                prev.Enabled=index>0;next.Enabled=index<pages.Length-1;page.Focus();
+                position();page.Focus();
             });
             page.Turn=d=>show(d,false);
             change.Click+=(s,e)=>Safe(()=>{
-                if(!continuous)strip.LoadPages(pages,index,false);
+                if(!continuous){
+                    int target=index;page.Home(false);strip.LoadPages(pages,target,false);strip.ResetAt(target);
+                }
                 continuous=!continuous;fit.Visible=!continuous;strip.Visible=continuous;page.Visible=!continuous;
                 change.Text=continuous?"Single page":"Continuous";
                 if(continuous)strip.Focus();else show(0,false);
@@ -630,16 +717,23 @@ partial class Shelf : Form {
             prev.Click+=(s,e)=>show(-1,false);next.Click+=(s,e)=>show(1,false);
             scan.Click+=(s,e)=>show(0,true);
             fit.Click+=(s,e)=>{if(continuous)strip.Reset();else{page.Home(true);page.Focus();}};
-            reset.Click+=(s,e)=>{if(continuous)strip.Reset();else{page.Home(false);page.Focus();}};
+            reset.Click+=(s,e)=>{tools.Visible=true;page.Home(false);if(continuous)strip.Reset();else page.Focus();};
             close.Click+=(s,e)=>view.Close();
             view.KeyDown+=(s,e)=>{
                 if(e.KeyCode==Keys.Escape)view.Close();
-                else if(e.KeyCode==Keys.Right||e.KeyCode==Keys.PageDown)show(1,false);
-                else if(e.KeyCode==Keys.Left||e.KeyCode==Keys.PageUp)show(-1,false);
+                else if(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){
+                    int sign=e.KeyCode==Keys.Up?-1:1;
+                    if(continuous)strip.ScrollBy(sign*strip.Height*.75);else page.ScrollBy(sign*page.Height*.75f);
+                }
+                else if(e.KeyCode==Keys.Home)show(first-index,false);
+                else if(e.KeyCode==Keys.End)show(end-1-index,false);
+                else if(e.KeyCode==Keys.Right||e.KeyCode==Keys.Left)show((e.KeyCode==Keys.Right?1:-1)*(page.Reverse?-1:1),false);
+                else if(e.KeyCode==Keys.PageDown||e.KeyCode==Keys.Space)show(e.Shift?-1:1,false);
+                else if(e.KeyCode==Keys.PageUp)show(-1,false);
                 else if(e.KeyCode==Keys.F5)show(0,true);
                 else if(e.KeyCode==Keys.Oemplus||e.KeyCode==Keys.Add)zoomBy(1.25f);
                 else if(e.KeyCode==Keys.OemMinus||e.KeyCode==Keys.Subtract)zoomBy(.8f);
-                else if(e.KeyCode==Keys.D0||e.KeyCode==Keys.NumPad0)reset.PerformClick();
+                else if(e.KeyCode==Keys.D0||e.KeyCode==Keys.NumPad0){tools.Visible=true;reset.PerformClick();}
                 else return;
                 e.SuppressKeyPress=true;
             };

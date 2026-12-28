@@ -32,6 +32,13 @@ body.light #options div{background:#edf3ff}#options div{position:absolute;top:ca
 #paper{overflow-anchor:none;scrollbar-width:none;touch-action:pan-x pan-y}
 #paper::-webkit-scrollbar{display:none}
 .emptyCover{display:grid;place-items:center;aspect-ratio:3/4;background:#7194d41c;font-size:14px;font-weight:400;margin-bottom:10px}
+#reader{overflow:hidden}
+#paper{user-select:none;cursor:grab}
+#paper.sliding{overflow:hidden}#paper.dragging{cursor:grabbing}
+#paper img{-webkit-user-drag:none;-webkit-touch-callout:none}
+#reader.quiet nav{opacity:0;pointer-events:none}
+#chapterNote{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);border-radius:8px;background:#101b32ed;color:white;z-index:2;padding:8px 14px;max-width:90%;pointer-events:none;overflow-wrap:anywhere}
+#options div{max-height:calc(100dvh - 65px);overflow:auto}
 </style><script src="/reader.js" defer></script></head>
 <body><main id="library">
 <header><h1>Raphael Sensei</h1><div class="row"><button id="appearance">Light</button><button id="refresh">Refresh</button></div></header>
@@ -45,5 +52,5 @@ body.light #options div{background:#edf3ff}#options div{position:absolute;top:ca
 <button class="primary" id="send">Send and translate</button></details></section>
 <div id="jobs" aria-live="polite"></div><div id="covers"></div></main>
 <div id="reader" hidden><nav><button id="back">Library</button><button id="prev" aria-label="Previous">‹</button><b id="count"></b><button id="next" aria-label="Next">›</button><button id="reload" aria-label="Refresh">↻</button>
-<details id="options"><summary>View</summary><div><button id="strip">Continuous</button><button id="fit">Fit width</button><button id="reset">Reset</button><button id="readerTheme">Light</button></div></details></nav>
-<div id="warning" hidden role="alert"></div><div id="paper"><img id="page" alt="Translated manga page"></div></div></body></html>
+<details id="options"><summary>View</summary><div><button id="strip">Continuous</button><button id="fit">Fit width</button><button id="reset">Reset</button><button id="direction">Left to right</button><button id="readerTheme">Light</button></div></details></nav>
+<div id="chapterNote" role="status" hidden></div><div id="warning" hidden role="alert"></div><div id="paper"><img id="page" alt="Translated manga page"></div></div></body></html>

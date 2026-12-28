@@ -71,14 +71,18 @@ Existing pages keep their saved appearance. Back up your series before using opt
 
 ### Read and export
 
-Use **Next** and **Previous** or the arrow keys to turn pages. You can also click either half of the page. Press Escape or choose **Library** to return. The app remembers your last page in each series.
+Click the left or right edge to turn a page. Click the center to hide or show the controls. Open **View** to switch to right to left reading. Use **Next** and **Previous** or the arrow keys to turn pages. Press Escape or choose **Library** to return. The app remembers your last page in each series.
 
 | Control | Action |
 | --- | --- |
 | Mouse wheel | Zoom around the pointer. Hold Shift to scroll vertically. |
-| Drag | Slide sideways to turn a page. Drag an enlarged page to pan. Choose **Continuous** to scroll through the chapter. |
+| Drag | Slide sideways and hold to see both pages. Release to turn or drag back to cancel. Drag an enlarged page to pan. |
 | **View** then **Fit width** | Fill the window width and start at the top. |
-| **Reset** or **0** | Center the full page. |
+| Double click | Zoom at the pointer or return to the full page. |
+| **Continuous** | Scroll through saved chapters in the same translation mode. |
+| **Reset** or **0** | Fit the current page. Continuous mode returns to the width of the window. |
+| Home and End | Jump to the first or last page of the current chapter. |
+| Page Up and Page Down | Move backward or forward across pages and chapters. |
 | **Refresh** or **F5** | Load new pages and edits while you read. Keep your current page and position. |
 
 Click **Output folder** to find individual PNGs. Copy these to another folder if you want to keep a particular translation. The reader prefers an edited PNG when a matching file exists in `output\edited`.
@@ -145,7 +149,7 @@ If you used Delete in File Explorer, check the Recycle Bin for a missing file. L
 1. Connect both devices to the same trusted home WiFi. Open Raphael Sensei on Windows. Create a series if needed.
 2. Choose **Phone** at the top of the library. Select the home network adapter and choose **Start sharing**. If Windows asks, allow access on private networks only.
 3. Scan the QR code with the phone camera or open the copied link. Keep the computer awake and the app running.
-4. Tap a cover, pick a chapter and choose **Read chapter**. Swipe to turn pages. Pinch to zoom and drag to pan. Open **View** for **Continuous**, **Reset** and the theme. Tap **Refresh** to see new pages.
+4. Tap a cover, pick a chapter and choose **Read chapter**. Swipe to turn pages. Pinch or double tap to zoom. Drag to pan. Tap the center to toggle controls. Hold a finger on the page to open **View**. Open **View** for **Continuous**, **Reset** and the theme. Tap **Refresh** to see new pages.
 5. For uploads, select the series and open **Send to selected series**. Choose ZIP, CBZ, JPEG, PNG or WebP files. Select **Fast** or **Quality**, then **Send and translate**. The computer processes one upload at a time. Check **Activity** on Windows if a job fails.
 6. Choose **Sharing** and **Stop sharing** when finished. Closing the pairing window keeps sharing active. Stopping sharing disconnects readers and discards waiting uploads. Let jobs finish first.
 
