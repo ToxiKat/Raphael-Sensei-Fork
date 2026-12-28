@@ -13,8 +13,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.5")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.5")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.6")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.6")]
 partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
@@ -277,7 +277,7 @@ partial class Shelf : Form {
         }else if(line.StartsWith("Translating "))status.Text=activeTitle+"   /   "+line;
         else if(line.StartsWith("No new pages"))line="All pages already have this translation.";
         else if(line.StartsWith("Place PNG"))line="Import a chapter to start translating.";
-        else if(!error)return;
+        else if(!error&&!line.StartsWith("Hardware: ")&&!line.StartsWith("Translation backend: ")&&!line.StartsWith("Visual review: "))return;
         log.AppendText(line+Environment.NewLine);
     }
     void Read(){

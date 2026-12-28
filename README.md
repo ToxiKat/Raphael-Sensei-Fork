@@ -8,7 +8,7 @@ To upgrade, close the app. Copy the extracted files into your current folder. Ke
 
 Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
 
-1. Open [Raphael Sensei Alpha 5](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.5). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.5-win-x64.zip`.
+1. Open [Raphael Sensei Alpha 6](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.6). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.6-win-x64.zip`.
 2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
 3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
 4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
@@ -28,6 +28,14 @@ git clone https://github.com/ganeshprasadt1de/Raphael-Sensei.git
 Set-Location Raphael-Sensei
 .\01_Setup.cmd
 ```
+
+## CPU and graphics settings
+
+The app checks your hardware each time you start translating. It uses half the available CPU threads by default. For example, a laptop with 16 threads gets a budget of 8. Tasks that run together share that budget. Windows sets actual CPU usage based on demand.
+
+Translation requests High priority. Open **Activity** to see the thread budget, priority and translation device. The app tries GPU acceleration and falls back to the CPU when needed. Quality mode checks available video memory before loading the visual reviewer.
+
+To adjust performance, close the app and open `settings.json`. Set `threadPercent` to a number from 1 to 100. Start with `50`. Set `priority` to `"high"`, `"normal"` or `"background"`. Try `"normal"` if other apps slow down. Keep `threads`, `ocrThreads`, `repairThreads`, `gpuLayers` and `gpu` at `"auto"` for automatic selection.
 
 ## Library artwork
 

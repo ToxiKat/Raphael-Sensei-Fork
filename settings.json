@@ -10,10 +10,10 @@
   "review": true,
   "trackCharacters": true,
   "adapter": 0,
-  "threads": 4,
-  "ocrThreads": 12,
-  "repairThreads": 8,
-  "gpuLayers": 24,
+  "threads": "auto",
+  "ocrThreads": "auto",
+  "repairThreads": "auto",
+  "gpuLayers": "auto",
   "threshold": 0.41,
   "effects": true,
   "paintExtras": false,
@@ -21,6 +21,7 @@
   "nextPage": true,
   "history": true,
   "html": true,
-  "shout": true
+  "shout": true,
+  "threadPercent": 50,
+  "priority": "high"
 }
-

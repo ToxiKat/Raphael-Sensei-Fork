@@ -38,7 +38,7 @@ import {compose,html,updateLayout} from './lib/compose.mjs';
 import {effects} from './lib/effects.mjs';
 import {normalizeNames,verify} from './lib/checks.mjs';
 
-try{os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL)}catch{}
+import {configure,probe,reviewLayers} from './lib/hardware.mjs'
 const root=import.meta.dirname;
 const here=(...parts)=>path.join(root,...parts);
 const {values:arg,positionals:args}=parseArgs({allowPositionals:true,options:Object.fromEntries(
@@ -144,11 +144,13 @@ async function finish(current,next,bench=false){
   let scene;
   if(opts.review){
     // Use full GPU residency only when there is headroom for the desktop.
-    // The draft child is already gone. Use four CPU threads otherwise.
+    // Recheck memory after the draft process exits.
     if(!session){
-      const free=Number(nvidia().split('\n')[0].split(',').at(-1).match(/(\d+) MiB/)?.[1]||0);
-      const layers=opts.gpu==='cpu'?0:free>=10500?99:opts.gpuLayers;
-      session=new ReviewSession(story.where,layers,opts.threads||4,reviewerFile(opts));
+      const device=probe(opts);
+      const layers=reviewLayers(device?.free||0,opts.gpuLayers);
+      const threads=vision.parallelPaint?opts.shared:opts.threads;
+      console.log('Visual review: '+(layers?device.name+' ('+device.id+')':'CPU')+'.');
+      session=new ReviewSession(story.where,layers,threads,reviewerFile(opts),device?.id);
     }
     const layers=session.layers;
     const known=new Set(blocks.filter(b=>b.speaker).map(b=>b.index));
@@ -157,7 +159,7 @@ async function finish(current,next,bench=false){
       if(pause>0)await wait(pause);
     }
     scene=await review(page,blocks,story,id,{...opts,gpuLayers:layers,session},blocks.some(b=>!b.extra&&/[ぁ-龯]/.test(b.jp))?coming:[]);
-    scene.requestedLayers=layers;scene.runtime=reviewerFile(opts);
+    scene.requestedLayers=layers;scene.reviewThreads=session.threads;scene.reviewDevice=session.layers?session.device:'CPU';scene.runtime=reviewerFile(opts);
     checkAttribution(blocks,scene,known);
     if(!scene.cached)session.lastReview=performance.now();
   }
@@ -258,17 +260,20 @@ async function batch(queue){
       let kept=0,stream,tracker,painter=Promise.resolve()
       const dir=fs.mkdtempSync(path.join(story.where,'.draft-')),job=path.join(dir,'batch.json');
       try{
-        const free=Number(nvidia().split('\n')[0].split(',').at(-1).match(/(\d+) MiB/)?.[1]||0);
-        const draftOpts=free>=10500?{...opts,gpuLayers:0}:opts;
+        const free=probe(opts)?.free||0;
+        const draftOpts={...opts};
         const config={modelDir,opts:draftOpts,glossary:story.glossary}
-        const budget=streamBudget(opts,free)
+        const parallel={...opts,threads:opts.shared,repairThreads:Math.min(opts.repairThreads,opts.threadBudget-opts.shared)}
+        const budget=streamBudget(parallel,free)
         const script=here('lib','draft.mjs')
         if(budget&&queue.length-cursor>=3&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget)){
           // Overlap one ordered draft stream with OCR. The two large models
           // never share VRAM. Leave at least half the cores for the desktop.
-          const split=opts.trackCharacters&&opts.overlapTracking!==false&&budget>=8&&opts.threads===4&&
+          const split=opts.trackCharacters&&opts.overlapTracking!==false&&budget>=8&&opts.shared>=4&&
             os.freemem()>=10*1024**3&&hasMagi(modelDir)&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget-4)
-          vision.opts={...opts,ocrThreads:split?budget-4:budget}
+          const slots=split?budget-4:budget
+          vision.opts={...opts,threads:Math.min(opts.threads,slots),ocrThreads:slots}
+          draftOpts.threads=opts.shared
           writeJSON(job,config)
           if(split){
             prepareCrop(modelDir)
@@ -338,7 +343,8 @@ async function batch(queue){
         const voices=voiceExamples(group)
         for(const p of group)p.voices=voices
         group[0].times.track=seconds(tracking)
-        const overlap=canOverlap(opts,free);
+        const overlap=opts.threadBudget>=6&&canOverlap(parallel,free);
+        vision.opts={...vision.opts,repairThreads:overlap?parallel.repairThreads:opts.repairThreads};
         vision.parallelPaint=overlap;
         const schedule=async p=>{
           const reload=performance.now();
@@ -421,6 +427,7 @@ async function start(){
   const bytes=await verify(modelDir,opts.profile,!!arg.verify);
   if(arg.verify&&opts.review&&opts.trackCharacters)await installMagi(modelDir,true);
   if(arg.verify){console.log('Verified',bytes,'model bytes.');return;}
+  configure(opts);
   opts.localCUDA=localCUDA(opts);
   story=new Story(here('books'),opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
   fs.mkdirSync(input,{recursive:true});fs.mkdirSync(outDir,{recursive:true});
