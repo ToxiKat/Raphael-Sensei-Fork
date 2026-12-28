@@ -1,0 +1,420 @@
+import {inferTerms,useTerms} from './lib/terms.mjs'
+import {Magi} from './lib/magi.mjs'
+import {hasMagi,installMagi,prepareCrop} from './lib/install-magi.mjs'
+import {voiceExamples,recoverTurns,characterHistory,localizeAddress,panelOrder,trackPage,connectCast,storedAnchors,applyCast} from './lib/characters.mjs'
+import {streamBudget,draftStream} from './lib/draft-stream.mjs'
+import {localCUDA,reviewerFile} from './lib/accelerator.mjs'
+import {reread,readingVersion} from './lib/reread.mjs'
+import {canOverlap,prepareRepair,useRepair} from './lib/prepaint.mjs'
+import {captions} from './lib/captions.mjs'
+import {margins} from './lib/margins.mjs'
+import {editPage} from './lib/editorial.mjs'
+import {reading,previous} from './lib/review.mjs'
+import './lib/offline.mjs';
+import {checkAttribution} from './lib/attribution.mjs';
+import {panelRows} from './lib/panels.mjs';
+import {ReviewSession} from './lib/session.mjs';
+import {png as encodePNG} from './lib/png.mjs';
+import {refineLayout} from './lib/layout.mjs';
+import {importChapters} from './lib/archive.mjs';
+import {cache} from './lib/cache.mjs';
+import {joinFragments,columnSplit} from './lib/regions.mjs';
+import {memory,review} from './lib/review.mjs';
+import {reviewWithRetry} from './lib/retry.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
+import {parseArgs} from 'node:util';
+import {execFileSync} from 'node:child_process';
+import {makePage,Vision} from './lib/vision.mjs';
+import {clean} from './lib/cleanup.mjs';
+import {Translator} from './lib/translator.mjs';
+import {appName,pageFormat} from './lib/app.mjs';
+import {Story,readJSON,writeJSON} from './lib/story.mjs';
+import {compose,html,updateLayout} from './lib/compose.mjs';
+import {effects} from './lib/effects.mjs';
+import {normalizeNames,verify} from './lib/checks.mjs';
+
+try{os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL)}catch{}
+const root=import.meta.dirname;
+const here=(...parts)=>path.join(root,...parts);
+const {values:arg,positionals:args}=parseArgs({allowPositionals:true,options:Object.fromEntries(
+  ['no-cast','no-review','join','watch','benchmark','fresh','no-html','no-extra','no-history','cpu','no-lookahead','verify','help','new-only'].map(k=>[k,{type:'boolean'}])
+    .concat(['profile','book','out','gpu','vision','input'].map(k=>[k,{type:'string'}]))
+)});
+const opts={...readJSON(here('settings.json'))};
+for(const key of ['profile','book','gpu','vision'])if(arg[key])opts[key]=arg[key];
+if(arg['no-review']||opts.profile==='fast')opts.review=false;
+if(arg.cpu){opts.gpu='cpu';opts.vision='cpu';}
+if(arg['no-html'])opts.html=false;
+if(arg['no-extra'])opts.effects=false;
+if(arg['no-history'])opts.history=false;
+if(arg['no-lookahead'])opts.nextPage=false;
+if(opts.profile==='fast'){opts.paintExtras=false;opts.nextPage=false;opts.autoEffects=false;}
+const modelDir=here('models'),input=arg.input?path.resolve(arg.input):here('books',opts.book,'input');
+const outDir=arg.out?path.resolve(arg.out):here('books',opts.book,'output');
+const seconds=(t)=>+((performance.now()-t)/1000).toFixed(3);
+const valid=f=>/\.(webp|jpe?g|png)$/i.test(f);
+const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+const fileList=(dir,depth=0)=>fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>collator.compare(a.name,b.name))
+ .flatMap(e=>{
+   const full=path.join(dir,e.name);if(e.name.startsWith('.'))return [];
+   if(e.isDirectory()&&depth<3)return fileList(full,depth+1);
+   return e.isFile()&&valid(e.name)?[full]:[];
+ });
+function jobs(){
+  const sources=args.length?args.flatMap(n=>fs.statSync(n).isDirectory()?fileList(path.resolve(n)):[path.resolve(n)]):fileList(input);
+  if(!arg.join)return sources.map(f=>[f]);
+  return sources.length?[sources]:[];
+}
+function idFor(files){
+  const h=createHash('sha256');for(const f of files){const buf=fs.readFileSync(f);h.update(String(buf.length)+':');h.update(buf);}return h.digest('hex');
+}
+function nvidia(){
+  try{return execFileSync('nvidia-smi',['--query-gpu=name,driver_version,memory.total,memory.free','--format=csv,noheader'],{
+    encoding:'utf8',timeout:6000,windowsHide:true}).trim();}catch{return 'nvidia-smi unavailable';}
+}
+let story,vision,tx,session;
+async function trackGroup(group){
+  if(!opts.trackCharacters)return;
+  if(!hasMagi(modelDir)){console.warn('Missing Magi files. Character tracking unavailable.');return;}
+  prepareCrop(modelDir)
+  const model=new Magi(modelDir,opts);
+  try{
+    for(const p of group){
+      try{
+        p.tracks=await model.extract(story.where,p.id,()=>makePage(p.files));
+
+      }catch(e){console.warn('Character tracking failed for '+p.label,e.message.slice(0,160));p.trackError=true}
+    }
+    const before=opts.history?previous(story.boundary?story.runPages:story.pages,group[0].id):[];
+    return storedAnchors(before,model,story.where);
+  }finally{await model.close()}
+}
+async function prepare(files) {
+  const id=idFor(files),sub=path.relative(input,path.dirname(files[0]));
+  const prefix=(!sub||sub.startsWith('..')||path.isAbsolute(sub)||fs.existsSync(path.join(path.dirname(files[0]),'.complete')))?'':sub.replace(/[\\/]/g,'_')+'-';
+  const label=prefix+path.parse(files[0]).name+(files.length>1?'-joined':'');
+  console.log('Reading',path.basename(files[0]),files.length>1?' + '+(files.length-1)+' part(s)':'');
+  const times={},start=performance.now(),page=await makePage(files);
+  times.image=seconds(start);let t=performance.now();
+  const version=readingVersion(story.edits.get(id));
+  const store=!arg.benchmark&&cache(story.where,'ocr',[id,version,opts.vision,opts.gpuOCR,opts.threshold,opts.effects,opts.adapter],['comic-text-detector.onnx','encoder_model.onnx','decoder_model.onnx','vocab.txt'].map(f=>'models/'+f));
+  let det=store&&store.get();
+  if(det){
+    const bytes=Buffer.from(det.seg,'base64');
+    det.seg=new Float32Array(bytes.length);
+    for(let i=0;i<bytes.length;i++)det.seg[i]=bytes[i]===2?1:bytes[i]===1?.3:0;
+    times.ocrCache=seconds(t);
+  }else{
+    det=await vision.detect(page);times.detect=seconds(t);t=performance.now();
+    det.blocks=joinFragments(det.blocks,page).flatMap(b=>columnSplit(b,det));
+    await vision.ocr(page,det.blocks);await margins(page,det.blocks,vision);
+    if(version===2)await reread(page,det,vision);
+    times.ocr=seconds(t);
+    if(store){
+      t=performance.now();
+      const bytes=Buffer.allocUnsafe(det.seg.length);
+      for(let i=0;i<bytes.length;i++)bytes[i]=det.seg[i]>.39?2:det.seg[i]>.18?1:0;
+      store.put({...det,seg:bytes.toString('base64')});
+      times.cacheWrite=seconds(t);
+    }
+  }
+  story.fixes(id,det.blocks);
+  if(!story.reviews.has(id))panelRows(page,det.blocks).forEach((b,i)=>b.order=i);
+  det.blocks.sort((a,b)=>a.order-b.order);
+  console.log(' ',det.blocks.filter(b=>!b.extra).length,'dialogue blocks,',det.blocks.filter(b=>b.extra).length,'review candidates.');
+  return {files,page,det,id,label,times};
+}
+async function finish(current,next,bench=false){
+  const {files,page,det,id,label,times}=current;
+  const {blocks}=det;
+  const history=opts.history?story.history(id,blocks):[];
+  const coming=next?.det.blocks.filter(b=>!b.extra&&b.jp).slice(0,6).map(b=>b.jp)||[];
+  let t=performance.now();
+  if(!current.drafted)await tx.translate(blocks,story.glossary,opts.history,{history,notes:story.notes,next:coming});
+  times.translate??=seconds(t);t=performance.now();
+  let scene;
+  if(opts.review){
+    // Use full GPU residency only when there is headroom for the desktop.
+    // The draft child is already gone. Use four CPU threads otherwise.
+    if(!session){
+      const free=Number(nvidia().split('\n')[0].split(',').at(-1).match(/(\d+) MiB/)?.[1]||0);
+      const layers=opts.gpu==='cpu'?0:free>=10500?99:opts.gpuLayers;
+      session=new ReviewSession(story.where,layers,opts.threads||4,reviewerFile(opts));
+    }
+    const layers=session.layers;
+    const known=new Set(blocks.filter(b=>b.speaker).map(b=>b.index));
+    if(session.lastReview){
+      const pause=150-(performance.now()-session.lastReview);
+      if(pause>0)await wait(pause);
+    }
+    scene=await review(page,blocks,story,id,{...opts,gpuLayers:layers,session},blocks.some(b=>!b.extra&&/[ぁ-龯]/.test(b.jp))?coming:[]);
+    scene.requestedLayers=layers;scene.runtime=reviewerFile(opts);
+    checkAttribution(blocks,scene,known);
+    if(!scene.cached)session.lastReview=performance.now();
+  }
+  times.review=seconds(t);t=performance.now();
+  const earlier=opts.history?previous(story.boundary?story.runPages:story.pages,id).slice(-80).flatMap(p=>story.dialogue(p)):[];
+  editPage(blocks,earlier,story.glossary,reading);
+  const names={...story.names,...story.glossary};
+  useTerms(blocks,current.hints||[],names)
+  for(const b of blocks)localizeAddress(b,names,opts.keepHonorifics);
+  if(scene){
+    const confirmed=new Set(blocks.filter(b=>story.reviews.get(id)?.some(f=>f.index===b.index&&f.speaker)).map(b=>b.index))
+    applyCast(blocks,scene,current.cast,confirmed)
+    recoverTurns(current,current.voices||[],confirmed)
+    if(current.trackError)scene.tracking='failed';
+  }
+  normalizeNames(blocks,story.glossary,opts.keepHonorifics);
+  effects(blocks,story.fx,opts);
+  const ready=current.paint&&await current.paint;
+  const bg=useRepair(ready,blocks)||await clean(page,det,vision,bench?opts:{...opts,cacheDir:story.where,id});
+  times.cleanup=seconds(t);t=performance.now();
+  for(const b of blocks)if(b.margin&&b.on){b.layout=true;b.angle=90;b.style='small';b.box={...b.box,w:b.h,h:b.w-3};}
+  updateLayout(blocks,story.reviews.get(id),opts);refineLayout(bg,blocks);
+  for(const b of blocks){
+    if(b.extra&&b.on&&b.h>2*b.w&&b.en.length<=6&&!b.layout)b.en=[...b.en].join('\n');
+  }
+  if(opts.review&&opts.effects){const start=performance.now();await captions(page,blocks,story,id,{...opts,tracks:current.tracks,session,gpuLayers:session.layers});times.effects=seconds(start);t+=performance.now()-start;}
+  const fixes=story.edits.get(id);
+  const added=fixes?.blocks.filter(b=>b.manual&&b.box&&b.erase&&typeof b.en==='string'&&b.en.length<=900&&Array.isArray(b.flags)).slice(0,80)||[];
+  blocks.push(...added);
+  const strokes=Array.isArray(fixes?.strokes)?fixes.strokes:[];
+  const canvas=compose(page,bg,blocks,strokes);
+  const name=label.slice(-82)+'-'+id.slice(0,7)+'-'+opts.profile;
+  const proj={format:pageFormat,readingVersion:readingVersion(story.edits.get(id)),id,name,book:opts.book,profile:opts.profile,width:page.width,height:page.height,
+    blocks,strokes,scene,terms:story.glossary,addTerms:fixes?.addTerms||{},historyLinesUsed:history.length,followingLinesUsed:coming.length,network:'no server or external inference',devices:current.info||tx.info||{model:'approved text only'},vision:vision.backends};
+  const png=encodePNG(canvas);
+  times.drawPNG=seconds(t);t=performance.now();
+  const target=path.join(outDir,name);
+  if(!bench){
+    fs.writeFileSync(target+'.png',png);
+    if(opts.html)fs.writeFileSync(target+'.html',html(page,bg,proj));
+  }
+  times.save=seconds(t);
+  const total=+Object.values(times).reduce((a,b)=>a+b,0).toFixed(3);
+  const report={...times,total};
+  if(!bench){
+    writeJSON(target+'.json',{...proj,seconds:report,files:files.map(f=>path.basename(f))});
+    if(opts.history){
+      story.commit(id,blocks,label,scene,path.basename(path.dirname(files[0])));
+      writeJSON(path.join(story.where,'context.json'),{...memory(story.pages),...characterHistory(story.pages)});
+    }
+    console.log('Saved',target+'.png',opts.html?'and editable HTML':'');
+  }
+  const needs=blocks.filter(b=>b.flags.length>0).length;
+  console.log(' ',blocks.filter(b=>b.on).length,'lettered,',needs,'marked for review.',JSON.stringify(report));
+  return report;
+}
+function unprocessed(queue){
+  const done=new Set(story.pages.filter(p=>!opts.review||p.scene?.status==='automatic'&&p.scene.subjectCheck!=='failed').map(p=>p.id));
+  return queue.filter(files=>!done.has(idFor(files)));
+}
+async function batch(queue){
+  if(arg['new-only'])queue=unprocessed(queue);
+  if(!queue.length){console.log('Place PNG, JPEG or WebP pages in '+input);return;}
+  story.refresh();
+  if(arg['no-cast'])story.names={};
+  if(opts.review){
+    // Exit the draft process before opening the visual model. Bound RAM by
+    // both retained mask bytes and page count. Keep a single page for lookahead.
+    let cursor=0,pending;
+    while(cursor<queue.length||pending){
+      const group=[],items=[]
+      let kept=0,stream,tracker,painter=Promise.resolve()
+      const dir=fs.mkdtempSync(path.join(story.where,'.draft-')),job=path.join(dir,'batch.json');
+      try{
+        const free=Number(nvidia().split('\n')[0].split(',').at(-1).match(/(\d+) MiB/)?.[1]||0);
+        const draftOpts=free>=10500?{...opts,gpuLayers:0}:opts;
+        const config={modelDir,opts:draftOpts,glossary:story.glossary}
+        const budget=streamBudget(opts,free)
+        const script=here('lib','draft.mjs')
+        if(budget&&queue.length-cursor>=3&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget)){
+          // Overlap one ordered draft stream with OCR. The two large models
+          // never share VRAM. Leave at least half the cores for the desktop.
+          const split=opts.trackCharacters&&opts.overlapTracking!==false&&budget>=8&&opts.threads===4&&
+            os.freemem()>=10*1024**3&&hasMagi(modelDir)&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget-4)
+          vision.opts={...opts,ocrThreads:split?budget-4:budget}
+          writeJSON(job,config)
+          if(split){
+            prepareCrop(modelDir)
+            tracker=draftStream(here('lib','track-stream.mjs'),job)
+          }
+          stream=draftStream(script,job)
+        }
+        const enqueue=(p,next)=>{
+          const {id,det}=p
+          const item={blocks:det.blocks,scene:{
+            history:opts.history?story.history(id,det.blocks):[],notes:story.notes,
+            next:opts.nextPage?next?.det.blocks.filter(b=>!b.extra&&b.jp).slice(0,6).map(b=>b.jp):[]
+          }}
+          items.push(item)
+          stream?.push(item)
+        }
+        while((pending||cursor<queue.length)&&group.length<16&&kept<64*1024**2){
+          const p=pending||await prepare(queue[cursor++]);pending=undefined
+          tracker?.push({id:p.id,files:p.files})
+          kept+=p.det.seg.byteLength
+          p.page=null
+          if(opts.nextPage&&group.length)enqueue(group.at(-1),p)
+          group.push(p)
+          if(!opts.nextPage)enqueue(p)
+        }
+        if(opts.nextPage){
+          if(cursor<queue.length)pending=await prepare(queue[cursor++])
+          enqueue(group.at(-1),pending)
+        }
+        const start=performance.now()
+        let streamed=false,anchors,tracked=false
+        if(stream){
+          try{
+            const finished=stream.finish().then(()=>true,e=>e)
+            if(tracker)try{await tracker.finish()}catch(e){console.warn('Retrying character recognition.',e.message)}
+            anchors=await trackGroup(group)
+            tracked=true
+            const result=await finished
+            if(result!==true)throw result
+            streamed=true
+          }
+          catch(e){console.warn('Concurrent draft failed. Retrying in sequence.',e.message)}
+        }
+        if(!streamed){
+          writeJSON(job,{items,...config})
+          execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
+        }
+        const result=readJSON(job)
+        if(result.items.length!==group.length)throw Error('Missing draft pages')
+        // Count only time still on the critical path after the last OCR.
+        const wall=seconds(start)
+        const overhead=streamed?0:Math.max(0,wall-result.items.reduce((s,p)=>s+p.elapsed,0))
+        if(streamed)console.log('Overlapped draft, total working seconds:',result.items.reduce((s,p)=>s+p.elapsed,0).toFixed(3),'waited:',wall)
+        for(const [i,p] of group.entries()){
+          const item=result.items[i];p.det.blocks=item.blocks;p.drafted=true;p.info=item.cached?{model:'Cached draft',profile:opts.profile}:result.info;
+          p.times.translate=streamed?(i===group.length-1?wall:0):+(item.elapsed+(i===0?overhead:0)).toFixed(3);
+        }
+        const tracking=performance.now()
+        if(!tracked)anchors=await trackGroup(group)
+        for(const p of group)if(p.tracks){
+          if(!story.reviews.has(p.id))panelOrder(p.det.blocks,p.tracks.panels)
+          p.cast=trackPage(p,{...story.names,...story.glossary})
+        }
+        connectCast(group,anchors||[])
+        const hints=inferTerms(group,{...story.names,...story.glossary})
+        for(const p of group){p.hints=hints;p.chapter=path.dirname(p.files[0])}
+        const voices=voiceExamples(group)
+        for(const p of group)p.voices=voices
+        group[0].times.track=seconds(tracking)
+        const overlap=canOverlap(opts,free);
+        vision.parallelPaint=overlap;
+        const schedule=async p=>{
+          const reload=performance.now();
+          if(idFor(p.files)!==p.id)throw Error('Source changed during translation. Run again.');
+          p.page=await makePage(p.files);
+          p.times.reload=seconds(reload);
+
+          if(overlap&&p.page.width*p.page.height<=8e6){
+            p.paint=painter.then(()=>prepareRepair(p,vision,{...opts,cacheDir:story.where,id:p.id},story.fx)).catch(e=>{
+              console.warn('Background preparation failed. Retrying in sequence.',e.message)
+            })
+            painter=p.paint.then(()=>{})
+          }
+        };
+        for(const [i,p] of group.entries()){
+          if(!p.page)await schedule(p);
+          if(overlap&&p.paint){
+            const ahead=os.freemem()>8*1024**3?3:1
+            for(const q of group.slice(i+1,i+1+ahead)){
+              if(!q.page)await schedule(q)
+              if(!q.paint)break
+            }
+          }
+          if(idFor(p.files)!==p.id)throw Error('Source changed during translation. Run again.');
+          await finish(p,opts.nextPage?(group[i+1]||pending):undefined);
+          p.page=null;p.det.seg=null;p.paint=null;
+        }
+      }finally{await stream?.stop();await tracker?.stop();await painter;await vision.process?.close();vision.process=null;await session?.close();session=null;fs.rmSync(dir,{recursive:true,force:true})}
+    }
+    return;
+  }
+  let current=await prepare(queue[0]);
+  for(let i=0;i<queue.length;i++){
+    let next;
+    if(opts.nextPage && queue[i+1])next=await prepare(queue[i+1]);
+    await finish(current,next);
+    current=null;
+    if(queue[i+1])current=next||await prepare(queue[i+1]);
+  }
+}
+async function monitor(){
+  const pending=new Map(),seen=new Map(),archives=new Map();
+  console.log('Watching '+input+'. Drop new files there. Ctrl+C quits.');
+  // Warm the model once. Do not send images anywhere or poll any URLs.
+  if(!opts.review)await tx.open();await vision.session('comic-text-detector');await vision.session('encoder_model');await vision.session('decoder_model');
+  for(;;){
+    let ready=[];
+    for(const entry of fs.readdirSync(input,{withFileTypes:true})){
+      if(!entry.isFile()||!/[.](zip|cbz)$/i.test(entry.name))continue;
+      const name=entry.name,prior=archives.get(name);
+      let s;try{s=fs.statSync(path.join(input,name))}catch{continue}
+      const stamp=s.size+'-'+s.mtimeMs;
+      if(prior?.stamp!==stamp){archives.set(name,{stamp,time:Date.now()});continue;}
+      if(prior.done||Date.now()-prior.time<2000)continue;
+      try{importChapters(input,name);prior.done=true}
+      catch(e){console.warn('Archive pending:',name,e.message);prior.time=Date.now()+28000}
+    }
+    for(const f of fileList(input)){
+      let s;try{s=fs.statSync(f);}catch{continue;}
+      const stamp=s.size+'-'+s.mtimeMs;
+      if(seen.get(f)===stamp||!s.size)continue;
+      if(pending.get(f)?.stamp!==stamp){pending.set(f,{stamp,time:Date.now()});continue;}
+      if(Date.now()-pending.get(f).time<1000)continue;
+      seen.set(f,stamp);pending.delete(f);ready.push([f]);
+    }
+    for(const f of [...seen.keys()])if(!fs.existsSync(f))seen.delete(f);
+    if(ready.length)try{await batch(ready);}catch(e){console.error('Run stopped. Check input, then retry with the Translate command.',e.message);}
+    await wait(450);
+  }
+}
+async function start(){
+  if(arg.help){
+    console.log('node main.mjs [--profile quality|fast] [--no-cast] [--book series] [--fresh] [--cpu] [--join] [--watch] [--benchmark] [--no-html] [--no-extra] [--verify] [files or folders]');
+    return;
+  }
+  if(!['quality','fast'].includes(opts.profile)||!['cpu','auto','cuda','vulkan'].includes(opts.gpu)||!['dml','cpu'].includes(opts.vision))throw Error('Check settings.json mode names.');
+  if(arg.watch&&(arg.join||args.length||arg.benchmark))throw Error('Watch uses the input folder. Join and Benchmark are separate runs.');
+  console.log(appName+' | '+opts.profile+' | '+opts.book+' | '+os.platform()+' '+os.arch()+' | '+os.cpus()[0].model);
+  console.log(nvidia());
+  const bytes=await verify(modelDir,opts.profile,!!arg.verify);
+  if(arg.verify&&opts.review&&opts.trackCharacters)await installMagi(modelDir,true);
+  if(arg.verify){console.log('Verified',bytes,'model bytes.');return;}
+  opts.localCUDA=localCUDA(opts);
+  story=new Story(here('books'),opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
+  fs.mkdirSync(input,{recursive:true});fs.mkdirSync(outDir,{recursive:true});
+  if(path.resolve(outDir)===path.resolve(input))throw Error('Choose a different output folder.');
+  vision=new Vision(modelDir,opts);tx=new Translator(modelDir,opts);
+  if(arg.watch)return monitor();
+  let queue=jobs();
+  if(arg['new-only']&&!arg.benchmark)queue=unprocessed(queue);
+  if(!queue.length&&arg['new-only']){console.log('No new pages. Choose Reprocess to run saved pages again.');return;}
+  if(arg.benchmark){
+    if(opts.review){console.log('Benchmark measures the first pass only.');opts.review=false;}
+    if(!queue.length)throw Error('Benchmark needs a sample page.');
+    const runs=[];
+    for(let i=0;i<3;i++){
+      console.log(i?'Warm pass '+i:'First pass including model loads');
+      const p=await prepare(queue[0]);runs.push(await finish(p,null,true));
+    }
+    const report={cpu:os.cpus()[0].model,ramGiB:Math.round(os.totalmem()/2**30),nvidia:nvidia(),
+      translator:tx.info,vision:vision.backends,first:runs[0],warm:runs.slice(1),warmMean:+((runs[1].total+runs[2].total)/2).toFixed(3)};
+    writeJSON(path.join(outDir,'benchmark-'+opts.profile+'.json'),report);
+    console.log('Mean warm seconds per image, excluding file write:',report.warmMean);return;
+  }
+  await batch(queue);
+}
+try{await start();}
+catch(e){console.error(appName+':',e.message);if(process.env.MANGA_DEBUG)console.error(e.stack);process.exitCode=1;}
+finally{await vision?.close();await tx?.close();}
+

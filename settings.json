@@ -1,0 +1,26 @@
+{
+  "profile": "quality",
+  "lettering": "manga",
+  "book": "default",
+  "gpu": "auto",
+  "vision": "dml",
+  "gpuOCR": true,
+  "overlapRepair": true,
+  "overlapDraft": true,
+  "review": true,
+  "trackCharacters": true,
+  "adapter": 0,
+  "threads": 4,
+  "ocrThreads": 12,
+  "repairThreads": 8,
+  "gpuLayers": 24,
+  "threshold": 0.41,
+  "effects": true,
+  "paintExtras": false,
+  "autoEffects": true,
+  "nextPage": true,
+  "history": true,
+  "html": true,
+  "shout": true
+}
+

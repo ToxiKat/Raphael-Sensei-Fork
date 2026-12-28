@@ -1,0 +1,150 @@
+# Raphael Sensei
+
+Raphael Sensei translates Japanese manga into English on Windows. It keeps a separate library for each series.
+
+## Install on Windows
+
+If you already installed the app, open `Raphael-Sensei.exe` and select a series.
+
+Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
+
+1. Open [Raphael Sensei Alpha 2](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.2). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.2-win-x64.zip`.
+2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
+3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
+4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
+
+| Choice | Mode | Model download | Use |
+| --- | --- | ---: | --- |
+| 1 | Both | About 14.7 GB | Switch modes in the command menu |
+| 2 | Quality | About 13.3 GB | Translate and review each page visually |
+| 3 | Fast | About 2.2 GB | Produce a first draft |
+
+Setup installs Node.js 24.24.0 and the packages in `package-lock.json`. It downloads the models and verifies their file hashes. Run setup again if a download stops.
+
+### Install from Git
+
+```powershell
+git clone https://github.com/ganeshprasadt1de/Raphael-Sensei.git
+Set-Location Raphael-Sensei
+.\01_Setup.cmd
+```
+
+## Your first chapter
+
+1. Open `Raphael-Sensei.exe`. The list at the top shows your series. Click **New series**, enter the manga title and click **Create**. Use one series for all volumes of the same story. A separate series keeps unrelated characters and terms apart.
+2. Start with one chapter. Keep a copy of the original. Give each archive a distinct name, such as `Chapter 001.zip` and `Chapter 002.cbz`. A CBZ is a ZIP of comic pages. Number the pages inside each archive in reading order.
+3. Click **Import and translate** and select the files. Hold Ctrl to select several. You can also drag files from File Explorer into the window. Check the series in the confirmation box. Click **OK** to copy the files and start translation. Click **Cancel** if the title is wrong.
+4. Watch the messages at the bottom. Keep the app open until it finishes. You can read saved chapters while you wait. If it stops, check the last message. Earlier files in a batch may already have been copied.
+5. Under **Translated chapters**, double click a chapter or select it and click **Read**. For the next chapter, select the same series and repeat from step 2.
+
+### Other ways to add pages
+
+- Choose **Input folder** to open the selected series in File Explorer. Copy archives directly into this folder. Return to the app and click **Translate pending**. The app extracts archives in the top level of the input folder.
+- For separate pages, use numbered JPEG, PNG or WebP images. You can place each chapter in its own folder under `input`. The reader groups these exports under **Loose pages**. Use one ZIP or CBZ per chapter for separate chapter entries.
+- Use an unencrypted ZIP or CBZ. For other formats, extract the images first. The built in importer accepts up to 700 MB per archive and 1,500 images. Each image must be at most 64 MiB. The total image size must stay within 1.8 GB.
+- If the destination already contains a different file with the same name, the desktop importer stops. Rename the incoming file before retrying. Keep translated files in the output folder.
+- **Translate pending** checks the series history. It can retry pages where visual review failed. Identical source images share a page identity, even in different chapters. **Refresh** scans the library for changes.
+
+### Choose lettering
+
+**Manga lettering** uses narrow, upright capitals for dialogue and captions. **Classic lettering** restores the original style. Select a style beside **Input folder** before translating. The app saves the choice in `settings.json` when you start a translation. It applies to new pages across all series.
+
+To change one text box, open the page's HTML editor. Select the box and choose **Manga** or **Classic** under **Lettering**. Use **Text style** for emphasis, italics or effects. Click **Save corrections to series**.
+
+Existing pages keep their saved appearance. Back up your series before using option **7** in the command menu to regenerate all pages. This also runs translation again.
+
+### Read and export
+
+Use **Next** or the right arrow to go forward. Use **Previous** or the left arrow to go back. You can also click the right or left half of a page. **Fit width** enlarges the page. Scroll to see the rest. **Fit page** shows the whole page again. Press Escape or click **Library** to return. The app remembers the last page you closed in each series.
+
+Click **Output folder** to find individual PNGs. Copy these to another folder if you want to keep a particular translation. The reader prefers an edited PNG when a matching file exists in `output\edited`.
+
+To make a CBZ, close the desktop app. Run `02_Library.cmd`, type the series number and press Enter. Check the mode shown at the top. Enter **9**. The file appears in `output`. This includes all available pages for that series and mode, including matching edits. For one chapter, copy only its PNGs to a separate folder. Select them in order, create a ZIP and change its extension to `.cbz`. Turn on **View > Show > File name extensions** in File Explorer first.
+
+### Where files are stored
+
+The installation folder contains `01_Setup.cmd`, `desktop.mjs` and `books` after first use. If you use a separate launcher, the installation may be in a subfolder. Open **Input folder** or **Output folder** and press Alt + Up once to find the exact series folder. Check the title in `series.json` if unsure. New series often have a short code at the end of the folder name.
+
+| Location | Contents |
+| --- | --- |
+| `books` | All series in this installation. Back up this folder. |
+| `settings.json` | Default mode, hardware settings and translation options. |
+| `models` | Downloaded model files shared by all series. |
+| `runtime` and `node_modules` | Tools and libraries needed to run the app. |
+| `lib` and `fonts` | Application code, dictionary and lettering fonts. |
+
+Each folder inside `books` can contain the following items. Some appear only after you use a feature.
+
+| Item | What it holds |
+| --- | --- |
+| `input` | Imported archives, extracted chapter folders and loose source images. |
+| `output` | Translated PNGs, HTML page editors, JSON page details and exported CBZs. |
+| `output\edited` | Edited PNGs that take priority in the reader and CBZ export. |
+| `corrections` | Saved changes for individual source pages. |
+| `series.json` | Series title, notes, glossary, approved dialogue and sound effects. |
+| `cast.json` | Optional character names. |
+| `history.json` | Remembered pages, dialogue and scene information. This also helps decide which pages to skip. |
+| `context.json` and `suggestions.json` | Automatic summaries, relationships and suggested terms. These can contain mistakes. |
+| `reading.txt` | The last page you closed in this series. |
+| `.cache` | Intermediate results that can be rebuilt. |
+| `join` | Optional screenshot pieces for one page. |
+
+### Correct a page or a name
+
+1. Click **Output folder**. Open the HTML file with the same base name as the PNG in Edge or Chrome. Click **Show original** to compare the Japanese page.
+2. Select a text box. Edit the dialogue, move the box or change the type size. Use **Undo** if needed.
+3. Click **Save corrections to series**. If the browser asks for a folder, choose the series folder containing `series.json`. Check the confirmation message. If the browser downloads a file ending in `.corrections.json`, move it into that series' `corrections` folder. Keep its exact filename.
+4. **Save editable copy** keeps an HTML snapshot. **Export PNG** downloads an image. Check your browser's download location. If the editor saved corrections without an edited PNG, use option **7** below to apply them to the exports.
+5. For a recurring name, run `02_Library.cmd`. Choose the series, then **5** and **1**. Enter the Japanese name followed by the approved English spelling. The same menu accepts notes, exact lines and sound effects. Existing PNGs keep their old text until rebuilt.
+
+### Remove, restore or move files
+
+Use File Explorer to remove files. Wait for translation to finish. Close the app, editors and any watch window. Back up the series first. Move unwanted files to a folder outside `books` before deleting anything. Reopen the app and check what remains. Keep your backup until you are satisfied.
+
+| Goal | Steps |
+| --- | --- |
+| Remove a series from the list | Move its entire folder out of `books`. Move it back under the original name to restore it. Deleting that folder removes the local inputs, exports, corrections and memory together. Originals outside the folder are separate. |
+| Hide a translated chapter | Move its matching PNGs out of `output`. Move the matching HTML, JSON and edited PNGs too if you no longer want those copies. Use the chapter name and archive code in the filenames to identify the group. Existing CBZs still contain the pages. |
+| Stop a chapter from returning on rebuild | Also move its ZIP or CBZ and its matching extracted folder out of `input`. For loose images, move the relevant images or chapter folder. Leaving the archive allows the app to extract it again. |
+| Remove a chapter from future story context | Make a new series and import only the chapters you want, in order. Copy over only the notes or glossary entries you still want. Verify the new series before removing the old one. Deleting pictures or running option **7** alone can leave old history entries. |
+| Recover a missing output | Restore it from backup. If the source is still present, use option **7** to rebuild the series. **Translate pending** may skip the page because its history remains. |
+| Undo a saved edit | Back up the page first. Move the matching PNG out of `output\edited`. To stop applying the correction on future runs, move the matching correction file out of `corrections` too. Match the page ID in the output JSON to the correction filename. Rebuild if the base PNG already contains the change. |
+| Forget the reading position | Remove `reading.txt` from that series. |
+| Free temporary space | Remove only the series' `.cache` folder while the app is closed. Later runs may take longer. You can also remove exported CBZs. The reader uses the PNG files. |
+| Move to another computer | Copy the entire `books` folder and any separate downloads. Install the app on the new computer. Close it and restore the series folders under `books`. Avoid overwriting existing series. |
+| Remove the application | Back up `books` and any separate exports. Close the app. Remove the installation folder and any separate launcher or shortcut. Avoid deleting a parent folder that contains other work. |
+
+If you used Delete in File Explorer, check the Recycle Bin for a missing file. Large folders and some drives can bypass it.
+
+## Command menu and troubleshooting
+
+Open `02_Library.cmd` for the extra controls. Use one translation session at a time. Type a series number and press Enter. At the library screen, **N** creates a series and **Q** quits.
+
+| Key in a series | Action |
+| --- | --- |
+| **1**, **2**, **3** | Open input, translate pending pages or open output. |
+| **4** | Watch the input folder for new files. Press Ctrl+C to stop watching. |
+| **5** | Manage terms, notes, approved dialogue and sound effects. |
+| **6** | Switch between installed modes for this menu session. The desktop uses the profile in `settings.json`. |
+| **7** | Reprocess all input pages in order. Back up the series first. Enter **Y** to confirm. Matching exports can be replaced. Use this after adding earlier chapters. |
+| **8** | Join screenshot pieces of one page. Put only those pieces in `join`, numbered from top to bottom. |
+| **9** | Export the current mode as a CBZ. |
+| **C** | Display automatic summaries and relationships. |
+| **B**, **Q** | Go back to the library or quit. |
+
+If the library looks empty, check that you opened the right installation and series. Click **Refresh**. If setup is missing, open the folder containing `01_Setup.cmd` and run it. If the window is missing after setup, run `Build.cmd`. If a page looks wrong, compare it with the original before relying on the translation. A completed run can still contain errors.
+
+
+## Dependencies
+
+The app uses `adm-zip` for archives and `@napi-rs/canvas` for images and lettering. It runs models through `onnxruntime-node`, `node-llama-cpp` and llama.cpp. Setup downloads the weights separately.
+
+Index Translate drafts the English. Quality mode uses Qwen3 VL to check the draft against the page. Magi matches visible characters to text. LaMa estimates what was behind the original lettering. Names, speakers, implied subjects and artwork can still be wrong. Check important passages against the original.
+
+Setup can install a CUDA runtime for supported NVIDIA drivers. The Vulkan reviewer is also available. If the computer feels slow, set `overlapDraft`, `overlapTracking` and `overlapRepair` to `false` in `settings.json`. Restart the app after editing the file.
+
+## Data and licenses
+
+Check the [Magi model terms](https://huggingface.co/ragavsachdeva/magi) and [ONNX conversion terms](https://huggingface.co/masoniis/magi-onnx) before use. The fonts include their licenses in `fonts`.
+
+The dictionary in `lib/lexicon.json` contains selected glosses from [JMdict Simplified](https://github.com/scriptin/jmdict-simplified/releases/tag/3.6.2%2B20261221203755). The build script filters the glosses and groups them by reading. The dictionary data is © Electronic Dictionary Research and Development Group and is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See the [JMdict license](https://www.edrdg.org/edrdg/licence.html).
