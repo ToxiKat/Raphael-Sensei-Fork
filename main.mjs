@@ -42,13 +42,14 @@ import {effects} from './lib/effects.mjs';
 import {normalizeNames,verify} from './lib/checks.mjs';
 
 import {configure,probe,reviewLayers} from './lib/hardware.mjs'
+import {preferences,refreshHardware} from './lib/device.mjs'
+export async function runTranslation(argv,models){
 const root=import.meta.dirname;
 const here=(...parts)=>path.join(root,...parts);
-const {values:arg,positionals:args}=parseArgs({allowPositionals:true,options:Object.fromEntries(
+const {values:arg,positionals:args}=parseArgs({args:argv,allowPositionals:true,options:Object.fromEntries(
   ['no-cast','no-review','join','watch','benchmark','fresh','no-html','no-extra','no-history','cpu','no-lookahead','verify','help','new-only'].map(k=>[k,{type:'boolean'}])
     .concat(['profile','book','library','priority','out','gpu','vision','input','thread-percent'].map(k=>[k,{type:'string'}]))
 )});
-import {preferences,refreshHardware} from './lib/device.mjs'
 const opts=preferences(readJSON(here('settings.json')));
 for(const key of ['profile','book','gpu','vision'])if(arg[key])opts[key]=arg[key];
 if(arg['no-review']||opts.profile==='fast')opts.review=false;
@@ -86,8 +87,9 @@ let story,vision,tx,session;
 async function trackGroup(group){
   if(!opts.trackCharacters)return;
   if(!hasMagi(modelDir)){console.warn('Missing Magi files. Character tracking unavailable.');return;}
-  prepareCrop(modelDir)
-  const model=new Magi(modelDir,opts);
+  if(!models?.magi)prepareCrop(modelDir)
+  const model=models?.magi||new Magi(modelDir,opts);
+  if(models)models.magi=model;
   try{
     for(const p of group){
       try{
@@ -97,7 +99,7 @@ async function trackGroup(group){
     }
     const before=opts.history?previous(story.boundary?story.runPages:story.pages,group[0].id):[];
     return storedAnchors(before,model,story.where);
-  }finally{await model.close()}
+  }finally{if(!models)await model.close()}
 }
 function pageLabel(files){
   const sub=path.relative(input,path.dirname(files[0]));
@@ -162,6 +164,7 @@ async function finish(current,next,bench=false){
       const threads=vision.parallelPaint?opts.shared:opts.threads;
       console.log('Visual review: '+(layers?device.name+' ('+device.id+')':'CPU')+'.');
       session=new ReviewSession(story.where,layers,threads,reviewerFile(opts),device?.id);
+      if(models)models.session=session;
     }
     const layers=session.layers;
     const known=new Set(blocks.filter(b=>b.speaker).map(b=>b.index));
@@ -220,7 +223,7 @@ async function finish(current,next,bench=false){
   const canvas=compose(page,bg,blocks,strokes);
   const name=label.slice(-82)+'-'+id.slice(0,7)+'-'+opts.profile;
   const proj={format:pageFormat,readingVersion:readingVersion(story.edits.get(id)),id,name,book:opts.book,profile:opts.profile,width:page.width,height:page.height,
-    blocks,strokes,scene,terms:story.glossary,addTerms:fixes?.addTerms||{},historyLinesUsed:history.length,followingLinesUsed:coming.length,network:'no server or external inference',devices:current.info||tx.info||{model:'approved text only'},vision:vision.backends};
+    blocks,strokes,scene,terms:story.glossary,addTerms:fixes?.addTerms||{},historyLinesUsed:history.length,followingLinesUsed:coming.length,network:'no server or external inference',devices:current.info||tx?.info||{model:'approved text only'},vision:vision.backends};
   const png=encodePNG(canvas);
   times.drawPNG=seconds(t);t=performance.now();
   const target=path.join(outDir,name);
@@ -267,19 +270,22 @@ async function batch(queue){
   story.refresh();
   if(arg['no-cast'])story.names={};
   if(opts.review){
-    // Exit the draft process before opening the visual model. Bound RAM by
-    // both retained mask bytes and page count. Keep a single page for lookahead.
+    // Bound RAM by retained mask bytes and page count. Keep one lookahead page.
     let cursor=0,pending;
     while(cursor<queue.length||pending){
       const group=[],items=[]
       let kept=0,stream,tracker,painter=Promise.resolve()
       const dir=fs.mkdtempSync(path.join(story.where,'.draft-')),job=path.join(dir,'batch.json');
       try{
-        const free=probe(opts)?.free||0;
+        const device=probe(opts),free=device?.free||0;
+        if(models&&!models.canPair(device)){
+          await models.drop('session','tx')
+          session=null
+        }
         const draftOpts={...opts};
         const config={modelDir,opts:draftOpts,glossary:story.glossary}
         const parallel={...opts,threads:opts.shared,repairThreads:Math.min(opts.repairThreads,opts.threadBudget-opts.shared)}
-        const budget=streamBudget(parallel,free)
+        const budget=models?0:streamBudget(parallel,free)
         const script=here('lib','draft.mjs')
         if(budget&&queue.length-cursor>=3&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget)){
           // Overlap one ordered draft stream with OCR. The two large models
@@ -335,10 +341,19 @@ async function batch(queue){
           catch(e){console.warn('Concurrent draft failed. Retrying in sequence.',e.message)}
         }
         // Release DirectML buffers before fitting the next model.
-        if(opts.vision==='dml')await vision.close()
+        const reuse=models?.canPair(probe(opts))
+        if(!reuse&&models){
+          await models.drop('session','tx')
+          session=null
+        }
+        if(!reuse&&opts.vision==='dml')await vision.close()
         if(!streamed){
           writeJSON(job,{items,...config})
-          execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
+          if(reuse){
+            const {draft}=await import('./lib/draft.mjs')
+            models.tx??=new Translator(modelDir,opts)
+            await draft(job,undefined,models.tx)
+          }else execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
         }
         const result=readJSON(job)
         if(result.items.length!==group.length)throw Error('Missing draft pages')
@@ -352,6 +367,9 @@ async function batch(queue){
         }
         const tracking=performance.now()
         if(!tracked)anchors=await trackGroup(group)
+        // Tracking can consume the memory we reserved for visual review.
+        if(models?.tx?.gen&&!models.canPair(probe(opts)))await models.drop('tx')
+        if(models&&os.freemem()<6*2**30)await models.drop('magi')
         for(const p of group)if(p.tracks){
           if(!story.reviews.has(p.id))panelOrder(p.det.blocks,p.tracks.panels)
           p.cast=trackPage(p,{...story.names,...story.glossary})
@@ -362,7 +380,7 @@ async function batch(queue){
         const voices=voiceExamples(group)
         for(const p of group)p.voices=voices
         group[0].times.track=seconds(tracking)
-        const overlap=opts.threadBudget>=6&&canOverlap(parallel,free);
+        const overlap=!models&&opts.threadBudget>=6&&canOverlap(parallel,free);
         vision.opts={...vision.opts,repairThreads:overlap?parallel.repairThreads:opts.repairThreads};
         vision.parallelPaint=overlap;
         const schedule=async p=>{
@@ -389,9 +407,19 @@ async function batch(queue){
           }
           if(idFor(p.files)!==p.id)throw Error('Source changed during translation. Run again.');
           await finish(p,opts.nextPage?(group[i+1]||pending):undefined);
+          if(models&&os.freemem()<6*2**30)await models.drop('tx','magi')
           p.page=null;p.det.seg=null;p.paint=null;
         }
-      }finally{await stream?.stop();await tracker?.stop();await painter;await vision.process?.close();vision.process=null;await session?.close();session=null;fs.rmSync(dir,{recursive:true,force:true})}
+      }finally{
+        await stream?.stop();await tracker?.stop();await painter;await vision.process?.close();vision.process=null;
+        fs.rmSync(dir,{recursive:true,force:true})
+        if(!models){await session?.close();session=null}
+        else {
+          if(!models.tx?.gen||session?.disabled||session?.exited||!session?.cleared){
+            await models.drop('session');session=null
+          }
+        }
+      }
     }
     return;
   }
@@ -453,15 +481,21 @@ async function start(){
   }
   configure(opts);
   opts.localCUDA=localCUDA(opts);
-  refreshHardware(opts);
+  const hardware=refreshHardware(opts);
+  if(models)await models.prepare(opts,hardware.gpu);
   story=new Story(library,opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
   fs.mkdirSync(input,{recursive:true});fs.mkdirSync(outDir,{recursive:true});
   if(path.resolve(outDir)===path.resolve(input))throw Error('Choose a different output folder.');
-  const ahead=opts.profile==='fast'&&opts.gpu!=='cpu'&&opts.overlapRepair!==false&&opts.threadBudget>=10&&os.freemem()>=6*1024**3;
+  // The reusable desktop worker runs a single operation at a time.
+  const ahead=!models&&opts.profile==='fast'&&opts.gpu!=='cpu'&&opts.overlapRepair!==false&&opts.threadBudget>=10&&os.freemem()>=6*1024**3;
   const repair=ahead?Math.min(opts.repairThreads,opts.threadBudget-opts.shared):opts.repairThreads;
-  vision=new Vision(modelDir,{...opts,ocrThreads:opts.ocrThreads,repairThreads:repair});
+  vision=models?.vision||new Vision(modelDir,{...opts,ocrThreads:opts.ocrThreads,repairThreads:repair});
   vision.parallelPaint=ahead;
-  tx=new Translator(modelDir,ahead?{...opts,threads:opts.shared}:opts);
+  if(!models||!opts.review){
+    tx=models?.tx||new Translator(modelDir,ahead?{...opts,threads:opts.shared}:opts);
+    if(models)models.tx=tx;
+  }
+  if(models){models.vision=vision;session=models.session;}
   if(arg.watch)return monitor();
   let queue=jobs();
   if(arg['new-only']&&!arg.benchmark)queue=unprocessed(queue);
@@ -502,6 +536,12 @@ async function start(){
   }
 }
 try{await start();}
-catch(e){console.error(appName+':',e.message);if(process.env.MANGA_DEBUG)console.error(e.stack);process.exitCode=1;}
-finally{await vision?.process?.close();await vision?.close();await tx?.close();}
+finally{
+  if(!models){await vision?.process?.close();await vision?.close();await tx?.close();}
+}
+}
+if(import.meta.main){
+  try{await runTranslation(process.argv.slice(2));}
+  catch(e){console.error(appName+':',e.message);if(process.env.MANGA_DEBUG)console.error(e.stack);process.exitCode=1;}
+}
 

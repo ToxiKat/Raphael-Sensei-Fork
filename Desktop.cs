@@ -119,7 +119,7 @@ partial class Shelf : Form {
             if(old!=null)chapters.SelectedItem=chapters.Items.Cast<Chapter>().FirstOrDefault(c=>c.Title==old.Title)??Choice;
         });
         queueButton.Click+=(s,e)=>ShowQueue();QueueStatus();
-        FormClosed+=(s,e)=>StopPhone();
+        FormClosed+=(s,e)=>{StopPhone();CloseTranslator();};
         titles.SelectedIndexChanged+=(s,e)=>Safe(Reload);
         chapters.SelectedIndexChanged+=(s,e)=>read.Enabled=Choice!=null;
         create.Click+=(s,e)=>Safe(NewSeries);
@@ -300,6 +300,13 @@ partial class Shelf : Form {
         }
         QueueStatus();
     }
+    Process translator;
+    void CloseTranslator(){
+        var p=translator;translator=null;
+        if(p==null)return;
+        try{p.StandardInput.Close();}catch(IOException){}catch(InvalidOperationException){}
+        p.Dispose();
+    }
     void StartTranslation(Job job){
         var target=job.Book;var files=job.Files;var profile=job.Mode;var preset=job.Style;
         bool fast=profile=="fast";
@@ -315,13 +322,15 @@ partial class Shelf : Form {
             throw new IOException("Run 01_Setup.cmd for "+profile+" mode.");
         }
         activeBook=target.Folder;activeTitle=target.Title;
-        var start=new ProcessStartInfo(node,"desktop.mjs "+Path.GetFileName(activeBook)+" "+preset+" "+profile){
+        var start=new ProcessStartInfo(node,"desktop.mjs --worker"){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
         var env=start.EnvironmentVariables;
         env["PATH"]=rt+";"+env["PATH"];
         env["TEMP"]=env["TMP"]=Directory.CreateDirectory(Path.Combine(root,@"runtime\temp")).FullName;
-        var payload=Encoding.UTF8.GetBytes(json.Serialize(files));
+        var payload=Encoding.UTF8.GetBytes(json.Serialize(new {
+            book=Path.GetFileName(activeBook),preset=preset,mode=profile,files=files
+        })+"\n");
         busy=true;
         if(reportPhone!=null)reportPhone("Translating",false);
         status.Text="Translating into "+target.Title+". You can read saved pages while you wait.";
@@ -329,16 +338,30 @@ partial class Shelf : Form {
         log.AppendText("Starting "+profile+" mode for "+activeTitle+"."+Environment.NewLine);
         var worker=new System.ComponentModel.BackgroundWorker();
         worker.DoWork+=(s,e)=>{
-            using(var p=new Process{StartInfo=start}){
+            try{
                 Action<string,bool> line=(data,error)=>{if(data!=null)BeginInvoke(new Action(()=>{
                     if(log.TextLength>24000)log.Clear();
                     Report(data,error);
                 }));};
-                p.OutputDataReceived+=(o,a)=>line(a.Data,false);p.ErrorDataReceived+=(o,a)=>line(a.Data,true);
-                p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();
-                using(var stream=p.StandardInput.BaseStream)stream.Write(payload,0,payload.Length);
-                p.WaitForExit();e.Result=p.ExitCode;
-            }
+                if(translator==null||translator.HasExited){
+                    CloseTranslator();
+                    translator=new Process{StartInfo=start};
+                    translator.ErrorDataReceived+=(o,a)=>line(a.Data,true);
+                    translator.Start();translator.BeginErrorReadLine();
+                }
+                var p=translator;
+                var stream=p.StandardInput.BaseStream;
+                stream.Write(payload,0,payload.Length);stream.Flush();
+                string dataLine;
+                while((dataLine=p.StandardOutput.ReadLine())!=null){
+                    if(dataLine=="\u001eRAPHAEL_DONE"){e.Result=0;return;}
+                    line(dataLine,false);
+                }
+                // EOF without a completion marker is a failed job. Never
+                // replay an import that might already have written pages.
+                p.WaitForExit();e.Result=1;
+                CloseTranslator();
+            }catch{CloseTranslator();throw;}
         };
         worker.RunWorkerCompleted+=(s,e)=>BeginInvoke(new Action(()=>{
             busy=false;
