@@ -112,9 +112,36 @@ partial class Shelf {
         read.BackColor=blank?edge:teal;
         read.FlatAppearance.BorderColor=blank?edge:teal;
     }
+    void DrawSeries(object sender,DrawItemEventArgs e){
+        if(e.Index<0||e.Index>=titles.Items.Count)return;
+        var series=(Series)titles.Items[e.Index];
+        var r=e.Bounds;
+        bool selected=(e.State&DrawItemState.Selected)!=0;
+        var g=e.Graphics;
+        using(var brush=new SolidBrush(selected?teal:Color.White))g.FillRectangle(brush,r);
+        Bitmap tile;
+        if(!tiles.TryGetValue(series.Folder,out tile)){
+            tile=new Bitmap(58,80);
+            using(var d=Graphics.FromImage(tile)){
+                d.Clear(pale);
+                d.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                if(series.Cover!=null){
+                    try{
+                        using(var f=new FileStream(series.Cover,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                        using(var img=Image.FromStream(f))d.DrawImage(img,0,0,58,80);
+                    }catch(IOException){}catch(ArgumentException){}catch(OutOfMemoryException){}
+                }else if(artwork!=null)d.DrawImage(artwork,0,0,58,80);
+            }
+            tiles[series.Folder]=tile;
+        }
+        g.DrawImage(tile,r.Left+7,r.Top+6);
+        TextRenderer.DrawText(g,series.Title,titles.Font,new Rectangle(r.Left+72,r.Top+4,r.Width-79,r.Height-8),
+            selected?Color.White:ink,TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+    }
     void StyleLibrary(){
         SuspendLayout();Padding=Padding.Empty;BackColor=Color.FromArgb(246,249,255);
-        Font=new Font("Segoe UI",14,GraphicsUnit.Pixel);MinimumSize=new Size(850,640);
+        Font=new Font("Segoe UI",14,GraphicsUnit.Pixel);MinimumSize=new Size(880,690);
         Size=new Size(Math.Min(1140,Screen.PrimaryScreen.WorkingArea.Width),Math.Min(780,Screen.PrimaryScreen.WorkingArea.Height));
         int index=0;
         var artDir=Path.Combine(root,"art");
@@ -130,7 +157,7 @@ partial class Shelf {
         var head=Caption("My library",23);head.Font=new Font("Segoe UI",30,FontStyle.Bold,GraphicsUnit.Pixel);
         var series=Caption("Series",10);
         var chapter=Caption("Translated chapters",14);
-        var style=Caption("Lettering",10);
+        var style=Caption("Mode",10);
         style.Font=series.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
         chapter.Font=new Font("Segoe UI",19,FontStyle.Bold,GraphicsUnit.Pixel);
         var details=ActionButton("Activity");
@@ -149,8 +176,13 @@ partial class Shelf {
         status.Click+=(s,e)=>{if(add.Enabled)add.PerformClick();};status.Cursor=Cursors.Hand;
         log.Visible=false;log.BorderStyle=BorderStyle.None;log.ForeColor=muted;
         log.Font=new Font("Consolas",9);
-        titles.Font=lettering.Font=new Font("Segoe UI",15,GraphicsUnit.Pixel);
-        titles.FlatStyle=lettering.FlatStyle=FlatStyle.Flat;
+        titles.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
+        titles.AccessibleName="Series";
+        titles.BorderStyle=BorderStyle.None;titles.IntegralHeight=false;
+        titles.MultiColumn=true;titles.ColumnWidth=190;titles.ItemHeight=92;
+        titles.DrawMode=DrawMode.OwnerDrawFixed;titles.DrawItem+=DrawSeries;
+        mode.Font=lettering.Font=new Font("Segoe UI",15,GraphicsUnit.Pixel);
+        mode.FlatStyle=lettering.FlatStyle=FlatStyle.Flat;
         chapters.DrawMode=DrawMode.OwnerDrawFixed;chapters.ItemHeight=82;chapters.HorizontalScrollbar=false;
         chapters.BorderStyle=BorderStyle.None;chapters.Font=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel);
         chapters.DrawItem+=DrawChapter;
@@ -162,7 +194,7 @@ partial class Shelf {
             b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(31,68,145):pale;
         }
         create.Text="+  New series";
-        Controls.AddRange(new Control[]{head,create,series,style,titles,lettering,drop,
+        Controls.AddRange(new Control[]{head,create,series,style,titles,lettering,mode,drop,
             input,run,chapter,refresh,chapters,empty,read,output,details,log,portrait});
         Action arrange=()=>{
             int w=ClientSize.Width,h=ClientSize.Height;
@@ -171,17 +203,19 @@ partial class Shelf {
             int pad=w<960?20:32,x=rail+pad,right=w-pad,span=right-x;
             portrait.SetBounds(0,0,rail,h);
             prev.SetBounds(rail-109,h-66,36,36);next.SetBounds(rail-65,h-66,36,36);
-            head.Location=new Point(x,24);create.SetBounds(right-150,28,150,38);
-            series.Location=new Point(x,86);style.Location=new Point(right-186,86);
-            titles.SetBounds(x,111,span-201,32);lettering.SetBounds(right-185,111,185,32);
-            drop.SetBounds(x,158,span,86);add.SetBounds(16,21,187,44);
-            status.SetBounds(218,6,span-232,74);
-            run.SetBounds(x,259,173,36);input.SetBounds(x+182,259,128,36);
-            chapter.Location=new Point(x,320);refresh.SetBounds(right-100,318,100,34);
-            int footer=h-65-(log.Visible?Math.Min(92,h-532):0);
-            chapters.SetBounds(x,365,span,Math.Max(82,footer-382));empty.Bounds=chapters.Bounds;
+            head.Location=new Point(x,13);create.SetBounds(right-150,18,150,36);
+            series.Location=new Point(x,60);style.Location=new Point(x,210);
+            titles.ColumnWidth=Math.Max(174,span/Math.Max(1,span/174));
+            titles.SetBounds(x,84,span,112);
+            mode.SetBounds(x+57,206,117,30);lettering.SetBounds(x+188,206,171,30);
+            drop.SetBounds(x,246,span,72);add.SetBounds(12,14,187,44);
+            status.SetBounds(210,3,span-222,66);
+            run.SetBounds(right-170,202,170,36);
+            chapter.Location=new Point(x,337);refresh.SetBounds(right-100,332,100,34);
+            int footer=h-65-(log.Visible?Math.Max(0,Math.Min(92,h-555)):0);
+            chapters.SetBounds(x,379,span,Math.Max(82,footer-394));empty.Bounds=chapters.Bounds;
             ShowEmptyState();
-            read.SetBounds(x,footer,136,42);output.SetBounds(x+146,footer,148,42);
+            read.SetBounds(x,footer,112,42);output.SetBounds(x+120,footer,139,42);input.SetBounds(x+267,footer,124,42);
             details.SetBounds(right-108,footer,108,42);
             log.SetBounds(x,footer+52,span,Math.Max(25,h-footer-65));
         };
@@ -192,7 +226,7 @@ partial class Shelf {
 
         ClientSizeChanged+=(s,e)=>arrange();
         Shown+=(s,e)=>arrange();
-        FormClosed+=(s,e)=>{ClearCovers();if(artwork!=null)artwork.Dispose();};
+        FormClosed+=(s,e)=>{foreach(var t in tiles.Values)t.Dispose();ClearCovers();if(artwork!=null)artwork.Dispose();};
         ResumeLayout();arrange();
     }
 }

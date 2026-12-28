@@ -4,22 +4,22 @@ Raphael Sensei translates Japanese manga into English on Windows. It keeps a sep
 
 ## Install on Windows
 
-If you already installed the app, open `Raphael-Sensei.exe` and select a series.
+To upgrade, close the app. Copy the extracted files into your current folder. Keep your existing `settings.json`, `books`, `models` and `runtime`. Run `01_Setup.cmd` to verify the installation. For a separate install, run `01_Setup.cmd "C:\path\to\previous\installation"` from the new folder in Command Prompt. Setup can share verified model files on the same drive.
 
 Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
 
-1. Open [Raphael Sensei Alpha 3](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.3). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.3-win-x64.zip`.
+1. Open [Raphael Sensei Alpha 4](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/tag/v0.1.0-alpha.4). Under **Assets**, download `Raphael-Sensei-v0.1.0-alpha.4-win-x64.zip`.
 2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
 3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
 4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
 
 | Choice | Mode | Model download | Use |
 | --- | --- | ---: | --- |
-| 1 | Both | About 14.7 GB | Switch modes in the command menu |
-| 2 | Quality | About 13.3 GB | Translate and review each page visually |
-| 3 | Fast | About 2.2 GB | Produce a first draft |
+| 1 | Both | About 14.74 GB | Switch modes in the app |
+| 2 | Quality | About 13.29 GB | Translate and review each page visually |
+| 3 | Fast | About 2.22 GB | Produce a first draft |
 
-Setup installs Node.js 24.24.0 and the packages in `package-lock.json`. It downloads the models and verifies their file hashes. Run setup again if a download stops.
+Setup installs Node.js 24.24.0 and the packages in `package-lock.json`. It checks installed packages and model hashes first. The summary shows the total size and the remaining download. Quality can add 656.13 MB for NVIDIA support. Run setup again if a download stops.
 
 ### Install from Git
 
@@ -37,10 +37,10 @@ To use your own artwork, put JPEG files named `portrait1.jpg`, `portrait2.jpg` a
 
 ## Your first chapter
 
-1. Open `Raphael-Sensei.exe`. The list at the top shows your series. Click **New series**, enter the manga title and click **Create**. Use one series for all volumes of the same story. A separate series keeps unrelated characters and terms apart.
+1. Open `Raphael-Sensei.exe`. Click a cover or title to open a series. Click **New series**, enter the manga title and click **Create**. Use one series for all volumes of the same story. A separate series keeps unrelated characters and terms apart.
 2. Start with one chapter. Keep a copy of the original. Give each archive a distinct name, such as `Chapter 001.zip` and `Chapter 002.cbz`. A CBZ is a ZIP of comic pages. Number the pages inside each archive in reading order.
-3. Click **Import and translate** and select the files. Hold Ctrl to select several. You can also drag files from File Explorer into the window. Check the series in the confirmation box. Click **OK** to copy the files and start translation. Click **Cancel** if the title is wrong.
-4. Watch the messages at the bottom. Keep the app open until it finishes. You can read saved chapters while you wait. If it stops, check the last message. Earlier files in a batch may already have been copied.
+3. Select **Quality** or **Fast**. The app saves the choice when you start. Each mode saves its own pages. Click **Import and translate** and select the files. Hold Ctrl to select several. You can also drag files from File Explorer into the window. Check the series in the confirmation box. Click **OK** to copy the files and start translation. Click **Cancel** if the title is wrong.
+4. Watch the messages at the bottom. Keep the app open until it finishes. Choose any series and open a saved chapter while you wait. Click **Activity** for progress. If it stops, check the last message. Earlier files in a batch may already have been copied.
 5. Under **Translated chapters**, double click a chapter or select it and click **Read**. For the next chapter, select the same series and repeat from step 2.
 
 ### Other ways to add pages

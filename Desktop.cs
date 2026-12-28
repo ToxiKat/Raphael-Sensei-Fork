@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Drawing;
@@ -13,8 +13,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.3")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.3")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.4")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.4")]
 partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
@@ -23,7 +23,10 @@ partial class Shelf : Form {
     static readonly JavaScriptSerializer json=new JavaScriptSerializer();
     static readonly Color teal=Color.FromArgb(41,88,174);
     static readonly Color ink=Color.FromArgb(22,35,62);
-    readonly ComboBox titles=new ComboBox();
+    readonly ListBox titles=new ListBox();
+    readonly ComboBox mode=new ComboBox();
+    string activeBook,activeTitle;
+    readonly Dictionary<string,Bitmap> tiles=new Dictionary<string,Bitmap>();
     readonly ComboBox lettering=new ComboBox();
     readonly ListBox chapters=new ListBox();
     readonly Label status=new Label();
@@ -37,7 +40,7 @@ partial class Shelf : Form {
     readonly Button refresh=ActionButton("Refresh");
     bool busy;
     class Series {
-        public string Folder,Title;
+        public string Folder,Title,Cover;
         public override string ToString(){return Title;}
     }
     class Chapter {
@@ -78,7 +81,10 @@ partial class Shelf : Form {
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text=Brand;StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",11);ForeColor=ink;BackColor=Color.FromArgb(244,247,249);
         Padding=new Padding(22);MinimumSize=new Size(780,600);Size=new Size(900,690);
-        titles.DropDownStyle=ComboBoxStyle.DropDownList;titles.Width=440;titles.Margin=new Padding(3,8,12,3);
+        mode.DropDownStyle=ComboBoxStyle.DropDownList;
+        mode.Items.AddRange(new string[]{"Quality","Fast"});
+        mode.SelectedIndex=0;
+        mode.AccessibleName="Translation mode";
         chapters.IntegralHeight=false;chapters.BorderStyle=BorderStyle.FixedSingle;
         chapters.Font=new Font("Segoe UI",13);chapters.ForeColor=ink;chapters.HorizontalScrollbar=true;
         status.AutoSize=true;status.Margin=new Padding(3,10,3,8);status.ForeColor=teal;
@@ -93,6 +99,7 @@ partial class Shelf : Form {
         if(File.Exists(config)){
             var settings=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(config));
             object value;
+            if(settings.TryGetValue("profile",out value)&&Convert.ToString(value)=="fast")mode.SelectedIndex=1;
             if(settings.TryGetValue("lettering",out value)&&Convert.ToString(value)=="classic")lettering.SelectedIndex=1;
         }
         StyleLibrary();
@@ -117,13 +124,17 @@ partial class Shelf : Form {
     }
     void LoadBooks(string preferred){
         titles.Items.Clear();
+        foreach(var tile in tiles.Values)tile.Dispose();
+        tiles.Clear();
         foreach(var dir in Directory.GetDirectories(books).OrderByDescending(d=>Directory.GetLastWriteTimeUtc(Path.Combine(d,"output")))){
             var id=Path.GetFileName(dir);
             var file=Path.Combine(dir,"series.json");
             if(id=="benchmark"||!Regex.IsMatch(id,@"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")||!File.Exists(file))continue;
             try{
                 var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
-                titles.Items.Add(new Series{Folder=dir,Title=data.ContainsKey("title")?Convert.ToString(data["title"]):id});
+                string outputDir=Path.Combine(dir,"output");
+                var cover=Directory.Exists(outputDir)?Directory.EnumerateFiles(outputDir,"*.png").OrderBy(n=>SortKey(n)).FirstOrDefault():null;
+                titles.Items.Add(new Series{Folder=dir,Cover=cover,Title=data.ContainsKey("title")?Convert.ToString(data["title"]):id});
             }catch(Exception ex){log.AppendText(id+"   "+ex.Message+Environment.NewLine);}
         }
         titles.SelectedItem=titles.Items.Cast<Series>().FirstOrDefault(t=>t.Folder==preferred);
@@ -146,8 +157,9 @@ partial class Shelf : Form {
         var old=Choice;
         ClearCovers();chapters.Items.Clear();
         read.Enabled=false;
-        input.Enabled=output.Enabled=run.Enabled=Selected!=null&&!busy;
-        status.Text=Selected==null?"Create a series to start.":"Drop a ZIP, CBZ or image here to translate it.";
+        input.Enabled=run.Enabled=Selected!=null&&!busy;
+        output.Enabled=Selected!=null;
+        if(!busy)status.Text=Selected==null?"Create a series to start.":"Drop a ZIP, CBZ or image here to translate it.";
         if(Selected==null)return;
         var dir=Path.Combine(Selected.Folder,"output");
         if(!Directory.Exists(dir))return;
@@ -208,8 +220,18 @@ partial class Shelf : Form {
         var rt=Path.Combine(root,@"runtime\node-v24.24.0-win-x64");
         var node=Path.Combine(rt,"node.exe");
         if(!File.Exists(node))throw new IOException("Run 01_Setup.cmd first.");
+        var manifest=json.Deserialize<Dictionary<string,Dictionary<string,object>>>(File.ReadAllText(Path.Combine(root,"assets.json")));
+        string key=mode.SelectedIndex==1?"2B.":"9B.";
+        var model=manifest.Keys.First(k=>k.Contains(key));
+        var localModel=new FileInfo(Path.Combine(root,"models",model));
+        if(!localModel.Exists||localModel.Length!=Convert.ToInt64(manifest[model]["size"])){
+            MessageBox.Show(this,"Run 01_Setup.cmd and choose "+(mode.SelectedIndex==1?"3 for Fast.":"2 for Quality.")+" Setup checks existing files first.",Brand);
+            return;
+        }
         var preset=lettering.SelectedIndex==1?"classic":"manga";
-        var start=new ProcessStartInfo(node,"desktop.mjs "+Path.GetFileName(Selected.Folder)+" "+preset){
+        var profile=mode.SelectedIndex==1?"fast":"quality";
+        activeBook=Selected.Folder;activeTitle=Selected.Title;
+        var start=new ProcessStartInfo(node,"desktop.mjs "+Path.GetFileName(activeBook)+" "+preset+" "+profile){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
         var env=start.EnvironmentVariables;
@@ -218,31 +240,45 @@ partial class Shelf : Form {
         env["RAYON_NUM_THREADS"]="3";env["OMP_NUM_THREADS"]="4";
         var payload=Encoding.UTF8.GetBytes(json.Serialize(files));
         busy=true;
-        lettering.Enabled=create.Enabled=titles.Enabled=add.Enabled=run.Enabled=refresh.Enabled=input.Enabled=output.Enabled=false;
+        mode.Enabled=lettering.Enabled=create.Enabled=add.Enabled=run.Enabled=input.Enabled=false;
         status.Text="Translating into "+Selected.Title+". You can read saved pages while you wait.";
         log.Clear();log.Visible=true;
+        log.AppendText("Starting "+profile+" mode for "+activeTitle+"."+Environment.NewLine);
         var worker=new System.ComponentModel.BackgroundWorker();
         worker.DoWork+=(s,e)=>{
             using(var p=new Process{StartInfo=start}){
-                DataReceivedEventHandler line=(sender,a)=>{if(a.Data!=null)BeginInvoke(new Action(()=>{
+                Action<string,bool> line=(data,error)=>{if(data!=null)BeginInvoke(new Action(()=>{
                     if(log.TextLength>24000)log.Clear();
-                    log.AppendText(a.Data+Environment.NewLine);
+                    Report(data,error);
                 }));};
-                p.OutputDataReceived+=line;p.ErrorDataReceived+=line;
+                p.OutputDataReceived+=(o,a)=>line(a.Data,false);p.ErrorDataReceived+=(o,a)=>line(a.Data,true);
                 p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();
                 using(var stream=p.StandardInput.BaseStream)stream.Write(payload,0,payload.Length);
                 p.WaitForExit();e.Result=p.ExitCode;
             }
         };
         worker.RunWorkerCompleted+=(s,e)=>BeginInvoke(new Action(()=>{
-            busy=false;lettering.Enabled=create.Enabled=titles.Enabled=add.Enabled=refresh.Enabled=true;
-            Safe(Reload);
+            busy=false;mode.Enabled=lettering.Enabled=create.Enabled=add.Enabled=true;
+            var current=Selected==null?activeBook:Selected.Folder;
+            Safe(()=>LoadBooks(current));
             if(e.Error!=null)log.AppendText(e.Error.Message);
             status.Text=e.Error!=null||(int)e.Result!=0?"Translation stopped. Check the message below.":
-                Choice==null?"No pages yet. Import a chapter to get started.":"Finished. Select a chapter and click Read.";
+                "Finished processing "+activeTitle+".";
+            if(e.Error!=null||(int)e.Result!=0)log.Visible=true;
             worker.Dispose();
         }));
         worker.RunWorkerAsync();
+    }
+    void Report(string line,bool error){
+        if(String.IsNullOrWhiteSpace(line))return;
+        if(line.StartsWith("Page ")&&line.Contains(" saved.")){
+            if(Selected!=null&&Selected.Folder==activeBook)Safe(Reload);
+            status.Text=activeTitle+"   /   "+line;
+        }else if(line.StartsWith("Translating "))status.Text=activeTitle+"   /   "+line;
+        else if(line.StartsWith("No new pages"))line="All pages already have this translation.";
+        else if(line.StartsWith("Place PNG"))line="Import a chapter to start translating.";
+        else if(!error)return;
+        log.AppendText(line+Environment.NewLine);
     }
     void Read(){
         if(Choice==null)return;

@@ -7,6 +7,8 @@ import {importChapters} from './lib/archive.mjs';
 import {validBook,readJSON,writeJSON} from './lib/story.mjs';
 
 try { os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+import {missingModels} from './lib/installation.mjs';
+import {localCUDA,reviewerFile} from './lib/accelerator.mjs';
 const book=process.argv[2];
 const folder=path.join(import.meta.dirname,'books',book||'');
 if(!validBook(book)||!fs.existsSync(path.join(folder,'series.json'))) throw Error('Select a series first.');
@@ -28,6 +30,13 @@ function add(file){
   try {fs.renameSync(temp,dest);} finally {fs.rmSync(temp,{force:true});}
 }
 try{
+  const config=path.join(import.meta.dirname,'settings.json');
+  const settings=readJSON(config);
+  const mode=process.argv[4]||settings.profile;
+  if(!['fast','quality'].includes(mode))throw Error('Choose Fast or Quality.');
+  const missing=missingModels(mode,import.meta.dirname);
+  if(mode==='quality'&&settings.review&&!fs.existsSync(reviewerFile({localCUDA:localCUDA(settings)})))missing.push('visual reviewer');
+  if(missing.length)throw Error('Run 01_Setup.cmd and choose '+(mode==='fast'?'3 for Fast':'2 for Quality')+'. Missing: '+missing.join(', '));
   const files=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''));
   for(const file of files){
     const existed=fs.existsSync(path.join(input,path.basename(file)));
@@ -42,11 +51,11 @@ try{
   }
   importChapters(input);
   const preset=process.argv[3];
-  if(preset==='manga'||preset==='classic'){
-    const config=path.join(import.meta.dirname,'settings.json');
-    const settings=readJSON(config);
-    if(settings.lettering!==preset)writeJSON(config,{...settings,lettering:preset});
+  if(settings.profile!==mode||settings.lettering!==preset){
+    if(['manga','classic'].includes(preset))settings.lettering=preset;
+    writeJSON(config,{...settings,profile:mode});
   }
-  process.argv=[process.execPath,path.join(import.meta.dirname,'main.mjs'),'--book',book,'--new-only'];
+  process.argv=[process.execPath,path.join(import.meta.dirname,'main.mjs'),'--book',book,'--profile',mode,'--new-only'];
+  process.env.RAPHAEL_DESKTOP='1';
   await import('./main.mjs');
 }catch(error){console.error(error.message);process.exitCode=1;}

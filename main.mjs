@@ -93,10 +93,14 @@ async function trackGroup(group){
     return storedAnchors(before,model,story.where);
   }finally{await model.close()}
 }
-async function prepare(files) {
-  const id=idFor(files),sub=path.relative(input,path.dirname(files[0]));
+function pageLabel(files){
+  const sub=path.relative(input,path.dirname(files[0]));
   const prefix=(!sub||sub.startsWith('..')||path.isAbsolute(sub)||fs.existsSync(path.join(path.dirname(files[0]),'.complete')))?'':sub.replace(/[\\/]/g,'_')+'-';
-  const label=prefix+path.parse(files[0]).name+(files.length>1?'-joined':'');
+  return prefix+path.parse(files[0]).name+(files.length>1?'-joined':'');
+}
+let savedCount=0,jobTotal=0;
+async function prepare(files) {
+  const id=idFor(files),label=pageLabel(files);
   console.log('Reading',path.basename(files[0]),files.length>1?' + '+(files.length-1)+' part(s)':'');
   const times={},start=performance.now(),page=await makePage(files);
   times.image=seconds(start);let t=performance.now();
@@ -191,30 +195,43 @@ async function finish(current,next,bench=false){
   times.drawPNG=seconds(t);t=performance.now();
   const target=path.join(outDir,name);
   if(!bench){
-    fs.writeFileSync(target+'.png',png);
+    fs.writeFileSync(target+'.png.tmp',png);
+    fs.renameSync(target+'.png.tmp',target+'.png');
     if(opts.html)fs.writeFileSync(target+'.html',html(page,bg,proj));
   }
   times.save=seconds(t);
   const total=+Object.values(times).reduce((a,b)=>a+b,0).toFixed(3);
   const report={...times,total};
+  const needs=blocks.filter(b=>b.on&&b.flags.length>0).length;
   if(!bench){
     writeJSON(target+'.json',{...proj,seconds:report,files:files.map(f=>path.basename(f))});
     if(opts.history){
       story.commit(id,blocks,label,scene,path.basename(path.dirname(files[0])));
       writeJSON(path.join(story.where,'context.json'),{...memory(story.pages),...characterHistory(story.pages)});
     }
-    console.log('Saved',target+'.png',opts.html?'and editable HTML':'');
+    if(process.env.RAPHAEL_DESKTOP)console.log('Page '+(++savedCount)+' of '+jobTotal+' saved. '+needs+(needs===1?' item flagged for review.':' items flagged for review.'));
+    else console.log('Saved',target+'.png',opts.html?'and editable HTML':'');
   }
-  const needs=blocks.filter(b=>b.flags.length>0).length;
+
   console.log(' ',blocks.filter(b=>b.on).length,'lettered,',needs,'marked for review.',JSON.stringify(report));
   return report;
 }
 function unprocessed(queue){
-  const done=new Set(story.pages.filter(p=>!opts.review||p.scene?.status==='automatic'&&p.scene.subjectCheck!=='failed').map(p=>p.id));
-  return queue.filter(files=>!done.has(idFor(files)));
+  const status=new Map(story.pages.map(p=>[p.id,p]));
+  return queue.filter(files=>{
+    const id=idFor(files),entry=status.get(id);
+    if(!entry)return true;
+    const base=path.join(outDir,pageLabel(files).slice(-82)+'-'+id.slice(0,7)+'-'+opts.profile);
+    if(!fs.existsSync(base+'.png')||!fs.existsSync(base+'.json'))return true;
+    if(opts.html&&!fs.existsSync(base+'.html'))return true;\n    if(!opts.review)return false;
+    try{
+      const data=readJSON(base+'.json');
+      return data.id!==id||data.scene?.status!=='automatic'||data.scene.subjectCheck==='failed';
+    }catch{return true;}
+  });
 }
 async function batch(queue){
-  if(arg['new-only'])queue=unprocessed(queue);
+  if(arg['new-only']&&arg.watch)queue=unprocessed(queue);
   if(!queue.length){console.log('Place PNG, JPEG or WebP pages in '+input);return;}
   story.refresh();
   if(arg['no-cast'])story.names={};
@@ -398,6 +415,8 @@ async function start(){
   if(arg.watch)return monitor();
   let queue=jobs();
   if(arg['new-only']&&!arg.benchmark)queue=unprocessed(queue);
+  jobTotal=queue.length;
+  if(process.env.RAPHAEL_DESKTOP&&jobTotal)console.log('Translating '+jobTotal+(jobTotal===1?' page in ':' pages in ')+opts.profile+' mode.');
   if(!queue.length&&arg['new-only']){console.log('No new pages. Choose Reprocess to run saved pages again.');return;}
   if(arg.benchmark){
     if(opts.review){console.log('Benchmark measures the first pass only.');opts.review=false;}
