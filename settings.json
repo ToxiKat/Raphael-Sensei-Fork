@@ -9,7 +9,7 @@
   "overlapDraft": true,
   "review": true,
   "trackCharacters": true,
-  "adapter": 0,
+  "adapter": "auto",
   "threads": "auto",
   "ocrThreads": "auto",
   "repairThreads": "auto",
@@ -22,6 +22,7 @@
   "history": true,
   "html": true,
   "shout": true,
-  "threadPercent": 50,
+  "threadPercent": 75,
+  "gpuMemoryPercent": 75,
   "priority": "high"
 }

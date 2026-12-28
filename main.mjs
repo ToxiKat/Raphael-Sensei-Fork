@@ -4,6 +4,7 @@ import {hasMagi,installMagi,prepareCrop} from './lib/install-magi.mjs'
 import {voiceExamples,recoverTurns,characterHistory,localizeAddress,panelOrder,trackPage,connectCast,storedAnchors,applyCast} from './lib/characters.mjs'
 import {streamBudget,draftStream} from './lib/draft-stream.mjs'
 import {localCUDA,reviewerFile} from './lib/accelerator.mjs'
+import {recoverText} from './lib/recover-text.mjs'
 import {reread,readingVersion} from './lib/reread.mjs'
 import {canOverlap,prepareRepair,useRepair} from './lib/prepaint.mjs'
 import {inspectEffects,proofEffects} from './lib/effect-review.mjs'
@@ -43,9 +44,10 @@ const root=import.meta.dirname;
 const here=(...parts)=>path.join(root,...parts);
 const {values:arg,positionals:args}=parseArgs({allowPositionals:true,options:Object.fromEntries(
   ['no-cast','no-review','join','watch','benchmark','fresh','no-html','no-extra','no-history','cpu','no-lookahead','verify','help','new-only'].map(k=>[k,{type:'boolean'}])
-    .concat(['profile','book','out','gpu','vision','input'].map(k=>[k,{type:'string'}]))
+    .concat(['profile','book','out','gpu','vision','input','thread-percent'].map(k=>[k,{type:'string'}]))
 )});
-const opts={...readJSON(here('settings.json'))};
+import {preferences,refreshHardware} from './lib/device.mjs'
+const opts=preferences(readJSON(here('settings.json')));
 for(const key of ['profile','book','gpu','vision'])if(arg[key])opts[key]=arg[key];
 if(arg['no-review']||opts.profile==='fast')opts.review=false;
 if(arg.cpu){opts.gpu='cpu';opts.vision='cpu';}
@@ -106,7 +108,7 @@ async function prepare(files) {
   const times={},start=performance.now(),page=await makePage(files);
   times.image=seconds(start);let t=performance.now();
   const version=readingVersion(story.edits.get(id));
-  const store=!arg.benchmark&&cache(story.where,'ocr',[id,version,opts.vision,opts.gpuOCR,opts.threshold,opts.effects,opts.adapter],['comic-text-detector.onnx','encoder_model.onnx','decoder_model.onnx','vocab.txt'].map(f=>'models/'+f));
+  const store=!arg.benchmark&&cache(story.where,'ocr',[id,'offset-v1',story.edits.has(id),version,opts.vision,opts.gpuOCR,opts.threshold,opts.effects,opts.adapter],['comic-text-detector.onnx','encoder_model.onnx','decoder_model.onnx','vocab.txt'].map(f=>'models/'+f));
   let det=store&&store.get();
   if(det){
     const bytes=Buffer.from(det.seg,'base64');
@@ -117,7 +119,7 @@ async function prepare(files) {
     det=await vision.detect(page);times.detect=seconds(t);t=performance.now();
     det.blocks=joinFragments(det.blocks,page).flatMap(b=>columnSplit(b,det));
     await vision.ocr(page,det.blocks);await margins(page,det.blocks,vision);
-    if(version===2)await reread(page,det,vision);
+    if(version===2){await reread(page,det,vision);if(!story.edits.has(id))await recoverText(page,det,vision);}
     times.ocr=seconds(t);
     if(store){
       t=performance.now();
@@ -139,6 +141,11 @@ async function finish(current,next,bench=false){
   const history=opts.history?story.history(id,blocks):[];
   const coming=next?.det.blocks.filter(b=>!b.extra&&b.jp).slice(0,6).map(b=>b.jp)||[];
   let t=performance.now();
+  if(vision.parallelPaint&&!current.drafted&&!current.paint){
+    const predicted=blocks.map(b=>({...b,on:!!b.approved||(!b.extra&&/[ぁ-龯]/.test(b.jp)&&!b.truncated&&b.ocrScore>=.62)}))
+    current.paint=prepareRepair({...current,det:{...det,blocks:predicted}},vision,{...opts,cacheDir:story.where,id},story.fx)
+      .catch(e=>{console.warn('Retrying artwork repair.',e.message)})
+  }
   if(!current.drafted)await tx.translate(blocks,story.glossary,opts.history,{history,notes:story.notes,next:coming});
   times.translate??=seconds(t);t=performance.now();
   let scene;
@@ -147,7 +154,7 @@ async function finish(current,next,bench=false){
     // Recheck memory after the draft process exits.
     if(!session){
       const device=probe(opts);
-      const layers=reviewLayers(device?.free||0,opts.gpuLayers);
+      const layers=await reviewLayers(device,opts,modelDir);
       const threads=vision.parallelPaint?opts.shared:opts.threads;
       console.log('Visual review: '+(layers?device.name+' ('+device.id+')':'CPU')+'.');
       session=new ReviewSession(story.where,layers,threads,reviewerFile(opts),device?.id);
@@ -184,6 +191,7 @@ async function finish(current,next,bench=false){
     catch(e){console.warn('Effect analysis failed',e.message);}
     times.effects=seconds(start);t+=performance.now()-start;
   }
+  for(const b of blocks)if(b.sound&&b.on&&!b.corrected){b.en=b.literal;b.speaker=''}
   const ready=current.paint&&await current.paint;
   const bg=useRepair(ready,blocks)||await clean(page,det,vision,bench?opts:{...opts,cacheDir:story.where,id});
   times.cleanup=seconds(t);t=performance.now();
@@ -268,7 +276,7 @@ async function batch(queue){
         const script=here('lib','draft.mjs')
         if(budget&&queue.length-cursor>=3&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget)){
           // Overlap one ordered draft stream with OCR. The two large models
-          // never share VRAM. Leave at least half the cores for the desktop.
+          // never share VRAM. Divide the current CPU budget across workers.
           const split=opts.trackCharacters&&opts.overlapTracking!==false&&budget>=8&&opts.shared>=4&&
             os.freemem()>=10*1024**3&&hasMagi(modelDir)&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget-4)
           const slots=split?budget-4:budget
@@ -290,7 +298,9 @@ async function batch(queue){
           items.push(item)
           stream?.push(item)
         }
-        while((pending||cursor<queue.length)&&group.length<16&&kept<64*1024**2){
+        // Amortize both model loads when there is room for the page masks.
+        const groupLimit=os.freemem()>=10*1024**3?32:16
+        while((pending||cursor<queue.length)&&group.length<groupLimit&&kept<groupLimit*4*1024**2){
           const p=pending||await prepare(queue[cursor++]);pending=undefined
           tracker?.push({id:p.id,files:p.files})
           kept+=p.det.seg.byteLength
@@ -317,6 +327,8 @@ async function batch(queue){
           }
           catch(e){console.warn('Concurrent draft failed. Retrying in sequence.',e.message)}
         }
+        // Release DirectML buffers before fitting the next model.
+        if(opts.vision==='dml')await vision.close()
         if(!streamed){
           writeJSON(job,{items,...config})
           execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
@@ -427,12 +439,18 @@ async function start(){
   const bytes=await verify(modelDir,opts.profile,!!arg.verify);
   if(arg.verify&&opts.review&&opts.trackCharacters)await installMagi(modelDir,true);
   if(arg.verify){console.log('Verified',bytes,'model bytes.');return;}
+  if(arg['thread-percent'])opts.threadPercent=Number(arg['thread-percent']);
   configure(opts);
   opts.localCUDA=localCUDA(opts);
+  refreshHardware(opts);
   story=new Story(here('books'),opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
   fs.mkdirSync(input,{recursive:true});fs.mkdirSync(outDir,{recursive:true});
   if(path.resolve(outDir)===path.resolve(input))throw Error('Choose a different output folder.');
-  vision=new Vision(modelDir,opts);tx=new Translator(modelDir,opts);
+  const ahead=opts.profile==='fast'&&opts.gpu!=='cpu'&&opts.overlapRepair!==false&&opts.threadBudget>=10&&os.freemem()>=6*1024**3;
+  const repair=ahead?Math.min(opts.repairThreads,opts.threadBudget-opts.shared):opts.repairThreads;
+  vision=new Vision(modelDir,{...opts,ocrThreads:opts.ocrThreads,repairThreads:repair});
+  vision.parallelPaint=ahead;
+  tx=new Translator(modelDir,ahead?{...opts,threads:opts.shared}:opts);
   if(arg.watch)return monitor();
   let queue=jobs();
   if(arg['new-only']&&!arg.benchmark)queue=unprocessed(queue);
@@ -456,5 +474,5 @@ async function start(){
 }
 try{await start();}
 catch(e){console.error(appName+':',e.message);if(process.env.MANGA_DEBUG)console.error(e.stack);process.exitCode=1;}
-finally{await vision?.close();await tx?.close();}
+finally{await vision?.process?.close();await vision?.close();await tx?.close();}
 

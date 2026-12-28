@@ -19,4 +19,7 @@ console.log('Translation and image models verified.');
 if(mode!=='fast')await import('./review-setup.mjs');
 const profile=mode==='both'?(settings.profile==='fast'?'fast':'quality'):mode;
 if(settings.profile!==profile)writeJSON('settings.json',{...settings,profile});
+import {preferences,refreshHardware} from './lib/device.mjs';
+import {localCUDA} from './lib/accelerator.mjs';
+refreshHardware({...preferences(settings),localCUDA:localCUDA(settings)});
 console.log('Ready. Current mode: '+profile+'.');

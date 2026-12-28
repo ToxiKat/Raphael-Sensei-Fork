@@ -13,8 +13,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.6")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.6")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.7")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.7")]
 partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
@@ -76,6 +76,14 @@ partial class Shelf : Form {
     }
     static void Safe(Action action){
         try{action();}catch(Exception ex){MessageBox.Show(ex.Message,Brand,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    }
+    static void RefreshHardware(){
+        var node=Path.Combine(root,@"runtime\node-v24.24.0-win-x64\node.exe");
+        if(!File.Exists(node)||!File.Exists(Path.Combine(root,@"lib\device.mjs")))return;
+        var start=new ProcessStartInfo(node,"lib/device.mjs"){
+            WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true};
+        start.EnvironmentVariables["TEMP"]=start.EnvironmentVariables["TMP"]=Directory.CreateDirectory(Path.Combine(root,@"runtime\temp")).FullName;
+        using(var check=Process.Start(start)){}
     }
     public Shelf(){
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text=Brand;StartPosition=FormStartPosition.CenterScreen;
@@ -237,7 +245,6 @@ partial class Shelf : Form {
         var env=start.EnvironmentVariables;
         env["PATH"]=rt+";"+env["PATH"];
         env["TEMP"]=env["TMP"]=Directory.CreateDirectory(Path.Combine(root,@"runtime\temp")).FullName;
-        env["RAYON_NUM_THREADS"]="3";env["OMP_NUM_THREADS"]="4";
         var payload=Encoding.UTF8.GetBytes(json.Serialize(files));
         busy=true;
         mode.Enabled=lettering.Enabled=create.Enabled=add.Enabled=run.Enabled=input.Enabled=false;
@@ -277,7 +284,7 @@ partial class Shelf : Form {
         }else if(line.StartsWith("Translating "))status.Text=activeTitle+"   /   "+line;
         else if(line.StartsWith("No new pages"))line="All pages already have this translation.";
         else if(line.StartsWith("Place PNG"))line="Import a chapter to start translating.";
-        else if(!error&&!line.StartsWith("Hardware: ")&&!line.StartsWith("Translation backend: ")&&!line.StartsWith("Visual review: "))return;
+        else if(!error&&!line.StartsWith("GPU memory: ")&&!line.StartsWith("Hardware: ")&&!line.StartsWith("Translation backend: ")&&!line.StartsWith("Visual review: "))return;
         log.AppendText(line+Environment.NewLine);
     }
     void Read(){
@@ -338,13 +345,15 @@ partial class Shelf : Form {
         }
     }
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    [STAThread] static void Main(){
+    [STAThread] static void Main(string[] args){
+        if(args.Length==1&&args[0]=="--refresh-hardware"){RefreshHardware();return;}
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using(var locker=new System.Threading.Mutex(true,@"Local\RaphaelSenseiDesktop",out first)){
             if(!first){MessageBox.Show(Brand+" is already open.");return;}
+            Safe(RefreshHardware);
             Safe(()=>Application.Run(new Shelf()));
         }
     }
