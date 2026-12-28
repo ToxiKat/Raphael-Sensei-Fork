@@ -278,6 +278,8 @@ async function batch(queue){
   story.refresh();
   if(arg['no-cast'])story.names={};
   if(opts.review){
+    // Also cover older desktop launchers that submit a single job over stdin.
+    const sequential=!!models||reportQuality;
     // Bound RAM by retained mask bytes and page count. Keep one lookahead page.
     let cursor=0,pending;
     while(cursor<queue.length||pending){
@@ -287,7 +289,7 @@ async function batch(queue){
       try{
         // On a cold start there is nothing to evict. Probe after OCR for
         // the actual draft decision, before OCR only for retained models.
-        const free=models?0:probe(opts)?.free||0;
+        const free=sequential?0:(probe(opts)?.free||0);
         if((models?.session||models?.tx)&&!models.canPair(probe(opts))){
           await models.drop('session','tx')
           session=null
@@ -296,7 +298,7 @@ async function batch(queue){
         const config={modelDir,opts:draftOpts,glossary:story.glossary}
         if(reportQuality)config.progress={offset:savedCount,total:jobTotal}
         const parallel={...opts,threads:opts.shared,repairThreads:Math.min(opts.repairThreads,opts.threadBudget-opts.shared)}
-        const budget=models?0:streamBudget(parallel,free)
+        const budget=sequential?0:streamBudget(parallel,free)
         const script=here('lib','draft.mjs')
         if(budget&&queue.length-cursor>=3&&(!vision.sessions.decoder_model||vision.opts.ocrThreads<=budget)){
           // Overlap one ordered draft stream with OCR. The two large models
@@ -352,22 +354,27 @@ async function batch(queue){
           catch(e){console.warn('Concurrent draft failed. Retrying in sequence.',e.message)}
         }
         // Release DirectML buffers before fitting the next model.
+        progress(savedCount+1,'checking model memory')
         const reuse=models?.canPair(probe(opts))
         if(!reuse&&models){
           await models.drop('session','tx')
           session=null
         }
-        if(!reuse&&opts.vision==='dml')await vision.close()
+        if(!reuse&&opts.vision==='dml'){
+          progress(savedCount+1,'releasing OCR models')
+          await vision.close()
+        }
         if(!streamed){
           writeJSON(job,{items,...config})
-          if(reuse){
+          if(sequential){
+            // No blocking child launch between OCR and drafting. When the
+            // models cannot coexist, draft owns and closes its translator
+            // before tracking or visual review can begin.
+            progress(savedCount+1,'preparing dialogue')
             const {draft}=await import('./lib/draft.mjs')
-            models.tx??=new Translator(modelDir,opts)
-            await draft(job,undefined,models.tx)
-          }else{
-            // File-based drafts must never share the desktop worker's open command pipe.
-            execFileSync(process.execPath,[script,job],{stdio:['ignore','inherit','inherit'],windowsHide:true})
-          }
+            if(reuse)models.tx??=new Translator(modelDir,opts)
+            await draft(job,undefined,reuse?models.tx:undefined)
+          }else execFileSync(process.execPath,[script,job],{stdio:'inherit',windowsHide:true})
         }
         const result=readJSON(job)
         if(result.items.length!==group.length)throw Error('Missing draft pages')
@@ -394,7 +401,7 @@ async function batch(queue){
         const voices=voiceExamples(group)
         for(const p of group)p.voices=voices
         group[0].times.track=seconds(tracking)
-        const overlap=!models&&opts.threadBudget>=6&&canOverlap(parallel,free);
+        const overlap=!sequential&&opts.threadBudget>=6&&canOverlap(parallel,free);
         vision.opts={...vision.opts,repairThreads:overlap?parallel.repairThreads:opts.repairThreads};
         vision.parallelPaint=overlap;
         const schedule=async p=>{
