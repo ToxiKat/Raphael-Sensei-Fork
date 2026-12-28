@@ -1,3 +1,4 @@
+import {duration} from './lib/duration.mjs'
 import {inferTerms,useTerms} from './lib/terms.mjs'
 import {Magi} from './lib/magi.mjs'
 import {hasMagi,installMagi,prepareCrop} from './lib/install-magi.mjs'
@@ -480,7 +481,25 @@ async function start(){
     writeJSON(path.join(outDir,'benchmark-'+opts.profile+'.json'),report);
     console.log('Mean warm seconds per image, excluding file write:',report.warmMean);return;
   }
-  await batch(queue);
+  if(!process.env.RAPHAEL_DESKTOP||!queue.length)return batch(queue);
+  const chapters=new Map();
+  for(const files of queue){
+    const key=pageLabel(files).slice(-82).match(/^(.*)-[0-9a-f]{12}-\d{4}$/)?.[1]||'Loose pages';
+    if(!chapters.has(key))chapters.set(key,[]);
+    chapters.get(key).push(files);
+  }
+  const clock=path.join(outDir,'chapter-times.json');
+  let times={};
+  if(fs.existsSync(clock))try{times=readJSON(clock)}catch{}
+  for(const [key,items] of chapters){
+    const start=performance.now();
+    await batch(items);
+    const ms=Math.round(performance.now()-start);
+    const text=duration(ms);
+    times[key+' ('+opts.profile+')']={ms,text};
+    writeJSON(clock,times);
+    console.log('Finished '+key+' in '+text+'.');
+  }
 }
 try{await start();}
 catch(e){console.error(appName+':',e.message);if(process.env.MANGA_DEBUG)console.error(e.stack);process.exitCode=1;}

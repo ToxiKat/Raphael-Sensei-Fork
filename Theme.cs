@@ -7,9 +7,9 @@ using System.Collections.Generic;
 using System.Linq;
 
 partial class Shelf {
-    static readonly Color muted=Color.FromArgb(78,98,133);
-    static readonly Color edge=Color.FromArgb(209,221,240);
-    static readonly Color pale=Color.FromArgb(232,241,255);
+    static Color muted=Color.FromArgb(78,98,133);
+    static Color edge=Color.FromArgb(209,221,240);
+    static Color pale=Color.FromArgb(232,241,255);
     readonly Dictionary<string,Bitmap> covers=new Dictionary<string,Bitmap>();
     readonly Panel portrait=new ArtPanel();
     string[] portraits;
@@ -41,7 +41,8 @@ partial class Shelf {
     void PaintArt(object sender,PaintEventArgs e){
         int w=portrait.Width,h=portrait.Height;
         if(w<1||h<1)return;
-        var g=e.Graphics;g.Clear(ink);
+        var shade=Color.FromArgb(22,35,62);
+        var g=e.Graphics;g.Clear(shade);
         g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         if(artwork!=null){
             float scale=Math.Max((float)w/artwork.Width,(float)h/artwork.Height);
@@ -49,7 +50,7 @@ partial class Shelf {
             g.DrawImage(artwork,(w-dw)*.5f,(h-dh)*.12f,dw,dh);
         }
         var fade=new Rectangle(0,h/2,w,h-h/2);
-        using(var brush=new LinearGradientBrush(new Rectangle(0,fade.Y-2,w,fade.Height+4),Color.FromArgb(0,ink),Color.FromArgb(252,ink),90f)){
+        using(var brush=new LinearGradientBrush(new Rectangle(0,fade.Y-2,w,fade.Height+4),Color.FromArgb(0,shade),Color.FromArgb(252,shade),90f)){
             brush.Blend=new Blend{Positions=new float[]{0,.35f,.7f,1},Factors=new float[]{0,.28f,.83f,1}};
             g.FillRectangle(brush,fade);
         }
@@ -74,7 +75,7 @@ partial class Shelf {
         var g=e.Graphics;
         bool active=(e.State&DrawItemState.Selected)!=0;
         var r=e.Bounds;
-        using(var brush=new SolidBrush(active?pale:Color.White))g.FillRectangle(brush,r);
+        using(var brush=new SolidBrush(active?pale:surface))g.FillRectangle(brush,r);
         if(active)using(var brush=new SolidBrush(teal))g.FillRectangle(brush,r.X,r.Y,4,r.Height);
         int height=r.Height-16,width=height*7/10,off=r.Left+16;
         string file=c.Files[0]; Bitmap cover;
@@ -99,9 +100,9 @@ partial class Shelf {
         string mode=split<0?"":c.Title.Substring(split+5).TrimEnd(')');
         var flags=TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;
         TextRenderer.DrawText(g,title,chapters.Font,new Rectangle(left,r.Y+8,r.Right-left-50,height/2),ink,flags);
-        TextRenderer.DrawText(g,c.Files.Length+(c.Files.Length==1?" page":" pages")+"    ·    "+mode,
+        TextRenderer.DrawText(g,c.Files.Length+(c.Files.Length==1?" page":" pages")+"    ·    "+mode+(String.IsNullOrEmpty(c.Elapsed)?"":"    ·    "+c.Elapsed),
             Font,new Rectangle(left,r.Y+8+height/2,r.Right-left-50,height/2),muted,flags);
-        TextRenderer.DrawText(g,"›",chapters.Font,new Rectangle(r.Right-44,r.Y,30,r.Height),teal,flags);
+        TextRenderer.DrawText(g,"›",chapters.Font,new Rectangle(r.Right-44,r.Y,30,r.Height),dark?muted:teal,flags);
         using(var line=new Pen(edge))g.DrawLine(line,r.X,r.Bottom-1,r.Right,r.Bottom-1);
         if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
     }
@@ -118,7 +119,7 @@ partial class Shelf {
         var r=e.Bounds;
         bool selected=(e.State&DrawItemState.Selected)!=0;
         var g=e.Graphics;
-        using(var brush=new SolidBrush(selected?teal:Color.White))g.FillRectangle(brush,r);
+        using(var brush=new SolidBrush(selected?teal:surface))g.FillRectangle(brush,r);
         Bitmap tile;
         if(!tiles.TryGetValue(series.Folder,out tile)){
             tile=new Bitmap(58,80);
@@ -138,6 +139,15 @@ partial class Shelf {
         TextRenderer.DrawText(g,series.Title,titles.Font,new Rectangle(r.Left+72,r.Top+4,r.Width-79,r.Height-8),
             selected?Color.White:ink,TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
         if((e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
+    }
+    static Color surface=Color.White;
+    bool dark;
+    readonly Button themeButton=ActionButton("Dark");
+    Action updateTheme;
+    string ThemeFile {get{return Path.Combine(root,"runtime","appearance.txt");}}
+    void ToggleTheme(){
+        dark=!dark;updateTheme();
+        Safe(()=>{Directory.CreateDirectory(Path.GetDirectoryName(ThemeFile));File.WriteAllText(ThemeFile,dark?"dark":"light");});
     }
     void StyleLibrary(){
         SuspendLayout();Padding=Padding.Empty;BackColor=Color.FromArgb(246,249,255);
@@ -183,10 +193,18 @@ partial class Shelf {
         titles.DrawMode=DrawMode.OwnerDrawFixed;titles.DrawItem+=DrawSeries;
         mode.Font=lettering.Font=new Font("Segoe UI",15,GraphicsUnit.Pixel);
         mode.FlatStyle=lettering.FlatStyle=FlatStyle.Flat;
+        foreach(var combo in new[]{mode,lettering}){
+            combo.DrawMode=DrawMode.OwnerDrawFixed;combo.ItemHeight=22;
+            combo.DrawItem+=(s,e)=>{
+                if(e.Index<0)return;
+                using(var brush=new SolidBrush((e.State&DrawItemState.Selected)!=0?pale:surface))e.Graphics.FillRectangle(brush,e.Bounds);
+                TextRenderer.DrawText(e.Graphics,combo.GetItemText(combo.Items[e.Index]),combo.Font,e.Bounds,ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            };
+        }
         chapters.DrawMode=DrawMode.OwnerDrawFixed;chapters.ItemHeight=82;chapters.HorizontalScrollbar=false;
         chapters.BorderStyle=BorderStyle.None;chapters.Font=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel);
         chapters.DrawItem+=DrawChapter;
-        foreach(var b in new[]{create,read,add,input,output,phone,refresh,run,details}){
+        foreach(var b in new[]{create,read,add,input,output,phone,themeButton,sortButton,queueButton,refresh,run,details}){
             b.AutoSize=false;b.Padding=Padding.Empty;b.Cursor=Cursors.Hand;
             b.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
             bool primary=b==read||b==add;
@@ -195,7 +213,28 @@ partial class Shelf {
         }
         create.Text="+  New series";
         Controls.AddRange(new Control[]{head,create,series,style,titles,lettering,mode,drop,
-            input,run,chapter,phone,refresh,chapters,empty,read,output,details,log,portrait});
+            input,run,chapter,phone,themeButton,sortButton,queueButton,refresh,chapters,empty,read,output,details,log,portrait});
+        dark=File.Exists(ThemeFile)&&File.ReadAllText(ThemeFile)=="dark";
+        updateTheme=()=>{
+            surface=dark?Color.FromArgb(32,44,66):Color.White;
+            ink=dark?Color.FromArgb(232,239,254):Color.FromArgb(22,35,62);
+            muted=dark?Color.FromArgb(188,205,232):Color.FromArgb(78,98,133);
+            edge=dark?Color.FromArgb(67,87,119):Color.FromArgb(209,221,240);
+            pale=dark?Color.FromArgb(43,64,97):Color.FromArgb(232,241,255);
+            BackColor=dark?Color.FromArgb(18,27,44):Color.FromArgb(246,249,255);
+            ForeColor=head.ForeColor=series.ForeColor=chapter.ForeColor=style.ForeColor=ink;
+            titles.BackColor=chapters.BackColor=log.BackColor=mode.BackColor=lettering.BackColor=empty.BackColor=surface;
+            mode.ForeColor=lettering.ForeColor=ink;
+            status.BackColor=drop.BackColor=pale;status.ForeColor=empty.ForeColor=log.ForeColor=muted;
+            themeButton.Text=dark?"Light":"Dark";
+            foreach(var b in new[]{create,read,add,input,output,phone,themeButton,sortButton,queueButton,refresh,run,details}){
+                bool primary=b==read||b==add;
+                b.BackColor=primary?teal:surface;b.ForeColor=primary?Color.White:(dark?ink:teal);
+                b.FlatAppearance.BorderColor=primary?teal:edge;b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(31,68,145):pale;
+            }
+            ShowEmptyState();Invalidate(true);
+        };
+        themeButton.Click+=(s,e)=>ToggleTheme();updateTheme();
         Action arrange=()=>{
             int w=ClientSize.Width,h=ClientSize.Height;
             int rail=Math.Min(w-587,Math.Min((int)(h*.69),w*36/100));
@@ -203,7 +242,8 @@ partial class Shelf {
             int pad=w<960?20:32,x=rail+pad,right=w-pad,span=right-x;
             portrait.SetBounds(0,0,rail,h);
             prev.SetBounds(rail-109,h-66,36,36);next.SetBounds(rail-65,h-66,36,36);
-            head.Location=new Point(x,13);create.SetBounds(right-150,18,150,36);
+            head.Location=new Point(x,13);create.SetBounds(right-137,18,137,36);
+            phone.SetBounds(right-251,18,106,36);themeButton.SetBounds(right-335,18,76,36);
             series.Location=new Point(x,60);style.Location=new Point(x,210);
             titles.ColumnWidth=Math.Max(174,span/Math.Max(1,span/174));
             titles.SetBounds(x,84,span,112);
@@ -211,7 +251,7 @@ partial class Shelf {
             drop.SetBounds(x,246,span,72);add.SetBounds(12,14,187,44);
             status.SetBounds(210,3,span-222,66);
             run.SetBounds(right-170,202,170,36);
-            chapter.Location=new Point(x,337);phone.SetBounds(right-222,332,114,34);refresh.SetBounds(right-100,332,100,34);
+            chapter.Location=new Point(x,337);sortButton.SetBounds(right-342,332,108,34);queueButton.SetBounds(right-226,332,118,34);refresh.SetBounds(right-100,332,100,34);
             int footer=h-65-(log.Visible?Math.Max(0,Math.Min(92,h-555)):0);
             chapters.SetBounds(x,379,span,Math.Max(82,footer-394));empty.Bounds=chapters.Bounds;
             ShowEmptyState();

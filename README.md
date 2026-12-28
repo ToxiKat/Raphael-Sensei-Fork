@@ -39,7 +39,9 @@ To adjust performance, close the app and open `settings.json`. Set `threadPercen
 
 ## Library artwork
 
-The library shows a preview of each chapter. Click **Activity** to view the translation log.
+Choose **New series** while a chapter translates. Select the series, mode and lettering. Choose **Add to queue** to import chapters. The app translates them one at a time. Open **Queue** to see what is waiting.
+
+Choose **Ascending** or **Descending** to reverse the chapter order. New translations show the time spent processing each chapter. Choose **Dark** or **Light** at the top to change the theme. Click **Activity** to view the translation log.
 
 To use your own artwork, put JPEG files named `portrait1.jpg`, `portrait2.jpg` and so on in the `art` folder. Restart the app. Use the arrows to switch between portraits.
 
@@ -73,9 +75,9 @@ Use **Next** and **Previous** or the arrow keys to turn pages. You can also clic
 
 | Control | Action |
 | --- | --- |
-| **+** and **−** | Zoom in and out. Hold Ctrl and turn the mouse wheel to zoom around the pointer. |
-| Drag | Move around an enlarged page. The wheel scrolls vertically. |
-| **Fit width** | Fill the window width and start at the top. |
+| Mouse wheel | Zoom around the pointer. Hold Shift to scroll vertically. |
+| Drag | Slide sideways to turn a page. Drag an enlarged page to pan. Choose **Continuous** to scroll through the chapter. |
+| **View** then **Fit width** | Fill the window width and start at the top. |
 | **Reset** or **0** | Center the full page. |
 | **Refresh** or **F5** | Load new pages and edits while you read. Keep your current page and position. |
 
@@ -141,9 +143,9 @@ If you used Delete in File Explorer, check the Recycle Bin for a missing file. L
 ## Read and send chapters from a phone or tablet
 
 1. Connect both devices to the same trusted home WiFi. Open Raphael Sensei on Windows. Create a series if needed.
-2. Choose **Phone** beside **Refresh**. Select the home network adapter and choose **Start sharing**. If Windows asks, allow access on private networks only.
+2. Choose **Phone** at the top of the library. Select the home network adapter and choose **Start sharing**. If Windows asks, allow access on private networks only.
 3. Scan the QR code with the phone camera or open the copied link. Keep the computer awake and the app running.
-4. Tap a cover, pick a chapter and choose **Read chapter**. Use **+** and **−** to zoom. Drag to pan. Tap **Reset** to fit the page. Tap **Refresh** to see new pages.
+4. Tap a cover, pick a chapter and choose **Read chapter**. Swipe to turn pages. Pinch to zoom and drag to pan. Open **View** for **Continuous**, **Reset** and the theme. Tap **Refresh** to see new pages.
 5. For uploads, select the series and open **Send to selected series**. Choose ZIP, CBZ, JPEG, PNG or WebP files. Select **Fast** or **Quality**, then **Send and translate**. The computer processes one upload at a time. Check **Activity** on Windows if a job fails.
 6. Choose **Sharing** and **Stop sharing** when finished. Closing the pairing window keeps sharing active. Stopping sharing disconnects readers and discards waiting uploads. Let jobs finish first.
 
