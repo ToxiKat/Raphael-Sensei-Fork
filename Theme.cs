@@ -186,7 +186,7 @@ partial class Shelf {
         chapters.DrawMode=DrawMode.OwnerDrawFixed;chapters.ItemHeight=82;chapters.HorizontalScrollbar=false;
         chapters.BorderStyle=BorderStyle.None;chapters.Font=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel);
         chapters.DrawItem+=DrawChapter;
-        foreach(var b in new[]{create,read,add,input,output,refresh,run,details}){
+        foreach(var b in new[]{create,read,add,input,output,phone,refresh,run,details}){
             b.AutoSize=false;b.Padding=Padding.Empty;b.Cursor=Cursors.Hand;
             b.Font=new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
             bool primary=b==read||b==add;
@@ -195,7 +195,7 @@ partial class Shelf {
         }
         create.Text="+  New series";
         Controls.AddRange(new Control[]{head,create,series,style,titles,lettering,mode,drop,
-            input,run,chapter,refresh,chapters,empty,read,output,details,log,portrait});
+            input,run,chapter,phone,refresh,chapters,empty,read,output,details,log,portrait});
         Action arrange=()=>{
             int w=ClientSize.Width,h=ClientSize.Height;
             int rail=Math.Min(w-587,Math.Min((int)(h*.69),w*36/100));
@@ -211,7 +211,7 @@ partial class Shelf {
             drop.SetBounds(x,246,span,72);add.SetBounds(12,14,187,44);
             status.SetBounds(210,3,span-222,66);
             run.SetBounds(right-170,202,170,36);
-            chapter.Location=new Point(x,337);refresh.SetBounds(right-100,332,100,34);
+            chapter.Location=new Point(x,337);phone.SetBounds(right-222,332,114,34);refresh.SetBounds(right-100,332,100,34);
             int footer=h-65-(log.Visible?Math.Max(0,Math.Min(92,h-555)):0);
             chapters.SetBounds(x,379,span,Math.Max(82,footer-394));empty.Bounds=chapters.Bounds;
             ShowEmptyState();

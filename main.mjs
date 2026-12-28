@@ -4,7 +4,8 @@ import {hasMagi,installMagi,prepareCrop} from './lib/install-magi.mjs'
 import {voiceExamples,recoverTurns,characterHistory,localizeAddress,panelOrder,trackPage,connectCast,storedAnchors,applyCast} from './lib/characters.mjs'
 import {streamBudget,draftStream} from './lib/draft-stream.mjs'
 import {localCUDA,reviewerFile} from './lib/accelerator.mjs'
-import {recoverText} from './lib/recover-text.mjs'
+import {guardReviewOrder} from './lib/continuity.mjs'
+import {recoverText,splitBalloons} from './lib/recover-text.mjs'
 import {reread,readingVersion} from './lib/reread.mjs'
 import {canOverlap,prepareRepair,useRepair} from './lib/prepaint.mjs'
 import {inspectEffects,proofEffects} from './lib/effect-review.mjs'
@@ -44,7 +45,7 @@ const root=import.meta.dirname;
 const here=(...parts)=>path.join(root,...parts);
 const {values:arg,positionals:args}=parseArgs({allowPositionals:true,options:Object.fromEntries(
   ['no-cast','no-review','join','watch','benchmark','fresh','no-html','no-extra','no-history','cpu','no-lookahead','verify','help','new-only'].map(k=>[k,{type:'boolean'}])
-    .concat(['profile','book','out','gpu','vision','input','thread-percent'].map(k=>[k,{type:'string'}]))
+    .concat(['profile','book','library','priority','out','gpu','vision','input','thread-percent'].map(k=>[k,{type:'string'}]))
 )});
 import {preferences,refreshHardware} from './lib/device.mjs'
 const opts=preferences(readJSON(here('settings.json')));
@@ -55,9 +56,10 @@ if(arg['no-html'])opts.html=false;
 if(arg['no-extra'])opts.effects=false;
 if(arg['no-history'])opts.history=false;
 if(arg['no-lookahead'])opts.nextPage=false;
-if(opts.profile==='fast'){opts.paintExtras=false;opts.nextPage=false;opts.autoEffects=false;}
-const modelDir=here('models'),input=arg.input?path.resolve(arg.input):here('books',opts.book,'input');
-const outDir=arg.out?path.resolve(arg.out):here('books',opts.book,'output');
+if(opts.profile==='fast'){opts.paintExtras=false;opts.nextPage=false;}
+const library=arg.library?path.resolve(arg.library):here('books');
+const modelDir=here('models'),input=arg.input?path.resolve(arg.input):path.join(library,opts.book,'input');
+const outDir=arg.out?path.resolve(arg.out):path.join(library,opts.book,'output');
 const seconds=(t)=>+((performance.now()-t)/1000).toFixed(3);
 const valid=f=>/\.(webp|jpe?g|png)$/i.test(f);
 const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
@@ -117,7 +119,7 @@ async function prepare(files) {
     times.ocrCache=seconds(t);
   }else{
     det=await vision.detect(page);times.detect=seconds(t);t=performance.now();
-    det.blocks=joinFragments(det.blocks,page).flatMap(b=>columnSplit(b,det));
+    det.blocks=joinFragments(det.blocks,page).flatMap(b=>version===2&&!story.edits.has(id)?splitBalloons(b,det,columnSplit):columnSplit(b,det));
     await vision.ocr(page,det.blocks);await margins(page,det.blocks,vision);
     if(version===2){await reread(page,det,vision);if(!story.edits.has(id))await recoverText(page,det,vision);}
     times.ocr=seconds(t);
@@ -130,6 +132,7 @@ async function prepare(files) {
     }
   }
   story.fixes(id,det.blocks);
+  for(const b of det.blocks)story.learnReading(b);
   if(!story.reviews.has(id))panelRows(page,det.blocks).forEach((b,i)=>b.order=i);
   det.blocks.sort((a,b)=>a.order-b.order);
   console.log(' ',det.blocks.filter(b=>!b.extra).length,'dialogue blocks,',det.blocks.filter(b=>b.extra).length,'review candidates.');
@@ -167,6 +170,7 @@ async function finish(current,next,bench=false){
     }
     scene=await review(page,blocks,story,id,{...opts,gpuLayers:layers,session},blocks.some(b=>!b.extra&&/[ぁ-龯]/.test(b.jp))?coming:[]);
     scene.requestedLayers=layers;scene.reviewThreads=session.threads;scene.reviewDevice=session.layers?session.device:'CPU';scene.runtime=reviewerFile(opts);
+    guardReviewOrder(blocks,known,story.glossary);
     checkAttribution(blocks,scene,known);
     if(!scene.cached)session.lastReview=performance.now();
   }
@@ -184,11 +188,12 @@ async function finish(current,next,bench=false){
   }
   normalizeNames(blocks,story.glossary,opts.keepHonorifics);
   effects(blocks,story.fx,opts);
-  const effectOptions={...opts,tracks:current.tracks,session,gpuLayers:session?.layers};
+  const effectOptions={...opts,visionEngine:vision,tracks:current.tracks,session,gpuLayers:session?.layers};
   if(opts.review&&opts.effects){
     const start=performance.now();
     try{await inspectEffects(page,blocks,story,id,effectOptions,motion);}
     catch(e){console.warn('Effect analysis failed',e.message);}
+    await captions(page,blocks,story,id,effectOptions);
     times.effects=seconds(start);t+=performance.now()-start;
   }
   for(const b of blocks)if(b.sound&&b.on&&!b.corrected){b.en=b.literal;b.speaker=''}
@@ -198,9 +203,10 @@ async function finish(current,next,bench=false){
   for(const b of blocks)if(b.margin&&b.on){b.layout=true;b.angle=90;b.style='small';b.box={...b.box,w:b.h,h:b.w-3};}
   updateLayout(blocks,story.reviews.get(id),opts);refineLayout(bg,blocks);
   for(const b of blocks){
-    if(b.extra&&b.on&&b.h>2*b.w&&b.en.length<=6&&!b.layout)b.en=[...b.en].join('\n');
+    if(b.extra&&b.on&&b.h>2*b.w&&b.en.length<=6&&!b.layout){
+      b.angle=90;b.box={x:b.x+b.w/2,y:b.y+b.h/2,w:b.h*.83,h:b.w*.62};b.layout=true
+    }
   }
-  if(opts.review&&opts.effects){const start=performance.now();await captions(page,blocks,story,id,{...opts,tracks:current.tracks,session,gpuLayers:session.layers});times.effects+=seconds(start);t+=performance.now()-start;}
   const fixes=story.edits.get(id);
   const added=fixes?.blocks.filter(b=>b.manual&&b.box&&b.erase&&typeof b.en==='string'&&b.en.length<=900&&Array.isArray(b.flags)).slice(0,80)||[];
   blocks.push(...added);
@@ -291,7 +297,7 @@ async function batch(queue){
         }
         const enqueue=(p,next)=>{
           const {id,det}=p
-          const item={blocks:det.blocks,scene:{
+          const item={blocks:det.blocks,...stream&&{terms:story.glossary},scene:{
             history:opts.history?story.history(id,det.blocks):[],notes:story.notes,
             next:opts.nextPage?next?.det.blocks.filter(b=>!b.extra&&b.jp).slice(0,6).map(b=>b.jp):[]
           }}
@@ -429,7 +435,7 @@ async function monitor(){
 }
 async function start(){
   if(arg.help){
-    console.log('node main.mjs [--profile quality|fast] [--no-cast] [--book series] [--fresh] [--cpu] [--join] [--watch] [--benchmark] [--no-html] [--no-extra] [--verify] [files or folders]');
+    console.log('node main.mjs [--profile quality|fast] [--no-cast] [--book series] [--library folder] [--priority high|normal|background] [--fresh] [--cpu] [--join] [--watch] [--benchmark] [--no-html] [--no-extra] [--verify] [files or folders]');
     return;
   }
   if(!['quality','fast'].includes(opts.profile)||!['cpu','auto','cuda','vulkan'].includes(opts.gpu)||!['dml','cpu'].includes(opts.vision))throw Error('Check settings.json mode names.');
@@ -440,10 +446,14 @@ async function start(){
   if(arg.verify&&opts.review&&opts.trackCharacters)await installMagi(modelDir,true);
   if(arg.verify){console.log('Verified',bytes,'model bytes.');return;}
   if(arg['thread-percent'])opts.threadPercent=Number(arg['thread-percent']);
+  if(arg.priority){
+    if(!['high','normal','background'].includes(arg.priority))throw Error('Choose high, normal or background priority.')
+    opts.priority=arg.priority
+  }
   configure(opts);
   opts.localCUDA=localCUDA(opts);
   refreshHardware(opts);
-  story=new Story(here('books'),opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
+  story=new Story(library,opts.book,{fresh:arg.fresh||arg.benchmark,save:opts.history&&!arg.benchmark});
   fs.mkdirSync(input,{recursive:true});fs.mkdirSync(outDir,{recursive:true});
   if(path.resolve(outDir)===path.resolve(input))throw Error('Choose a different output folder.');
   const ahead=opts.profile==='fast'&&opts.gpu!=='cpu'&&opts.overlapRepair!==false&&opts.threadBudget>=10&&os.freemem()>=6*1024**3;

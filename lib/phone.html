@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Raphael Sensei</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101b32;color:#f5f8ff;font:16px/1.45 system-ui}main{max-width:920px;margin:auto;padding:16px}
+h1{font-size:23px;margin:0}header,nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}
+button,input,select{font:inherit;min-height:44px;max-width:100%;border:0;border-radius:9px;padding:8px 12px;color:inherit;background:#25395f}button{cursor:pointer;font-weight:600}button:disabled{opacity:.52}select{width:100%;margin-bottom:10px}
+button.primary{background:#3565d3;color:white}details{background:#192a49;border-radius:12px;padding:14px;margin:14px 0}summary{cursor:pointer;font-weight:600}input{width:100%;margin:12px 0}p{overflow-wrap:anywhere}#notice{color:#ffd69c}
+#covers{display:grid;grid-template-columns:repeat(auto-fill,minmax(134px,1fr));gap:14px}#covers button{padding:0 0 10px;overflow:hidden;text-align:left}#covers span{display:block;overflow-wrap:anywhere;padding:0 10px}#covers img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;background:#21345a;margin-bottom:10px}
+#reader{position:relative}nav{justify-content:center;position:sticky;top:0;background:#101b32;padding:6px;z-index:1;gap:5px}nav button{padding:7px 10px}
+#paper{height:calc(100dvh - var(--toolbar,110px));overflow:auto;display:flex;align-items:flex-start;overscroll-behavior:contain}
+#page{margin:auto;flex:none;user-select:none;touch-action:pan-x pan-y pinch-zoom}#warning{position:absolute;background:#432934;z-index:2;max-width:100%;padding:10px}
+[hidden]{display:none!important}
+</style><script src="/reader.js" defer></script></head>
+<body><main id="library">
+<header><h1>Raphael Sensei</h1><button id="refresh">Refresh</button></header>
+<p id="notice" role="status">Connecting…</p>
+<label for="series">Series</label><select id="series"></select>
+<label for="chapter">Chapter</label><select id="chapter"></select>
+<div class="row"><button id="read" class="primary">Read chapter</button></div>
+<details><summary>Send to selected series</summary>
+<input id="files" type="file" multiple accept=".cbz,.zip,.jpg,.jpeg,.png,.webp" aria-label="Chapter files">
+<select id="mode" aria-label="Translation mode"><option value="quality">Quality</option><option value="fast">Fast</option></select>
+<button class="primary" id="send">Send and translate</button></details>
+<div id="jobs" aria-live="polite"></div><h2>Library</h2><div id="covers"></div></main>
+<div id="reader" hidden><nav><button id="back">Library</button><button id="prev" aria-label="Previous">‹</button><b id="count"></b><button id="next">Next</button><button id="reload">Refresh</button>
+<button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button><button id="fit">Fit width</button><button id="reset">Reset</button></nav>
+<div id="warning" hidden role="alert"></div><div id="paper"><img id="page" alt="Translated manga page"></div></div></body></html>

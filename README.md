@@ -8,7 +8,7 @@ To upgrade, close the app. Copy the extracted files into your current folder. Ke
 
 Setup requires Windows x64, .NET Framework 4.8, PowerShell, `curl.exe`, `tar.exe` and an internet connection. Allow 3 GB for setup and the runtime, plus space for models and books.
 
-1. Download [Raphael Sensei Alpha 7 for Windows](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases/download/v0.1.0-alpha.7/Raphael-Sensei-v0.1.0-alpha.7-win-x64.zip).
+1. Download the Windows ZIP from [Releases](https://github.com/ganeshprasadt1de/Raphael-Sensei/releases).
 2. Right click the ZIP and choose **Extract All**. Choose a writable folder such as `C:\Raphael-Sensei`.
 3. Open the extracted folder. Double click `01_Setup.cmd`. Choose a mode and wait for setup to finish.
 4. Open `Raphael-Sensei.exe`. Keep it with the application files, runtime and models. For quick access, right click the EXE and select **Show more options > Send to > Desktop (create shortcut)**.
@@ -69,7 +69,15 @@ Existing pages keep their saved appearance. Back up your series before using opt
 
 ### Read and export
 
-Use **Next** or the right arrow to go forward. Use **Previous** or the left arrow to go back. You can also click the right or left half of a page. **Fit width** enlarges the page. Scroll to see the rest. **Fit page** shows the whole page again. Press Escape or click **Library** to return. The app remembers the last page you closed in each series.
+Use **Next** and **Previous** or the arrow keys to turn pages. You can also click either half of the page. Press Escape or choose **Library** to return. The app remembers your last page in each series.
+
+| Control | Action |
+| --- | --- |
+| **+** and **−** | Zoom in and out. Hold Ctrl and turn the mouse wheel to zoom around the pointer. |
+| Drag | Move around an enlarged page. The wheel scrolls vertically. |
+| **Fit width** | Fill the window width and start at the top. |
+| **Reset** or **0** | Center the full page. |
+| **Refresh** or **F5** | Load new pages and edits while you read. Keep your current page and position. |
 
 Click **Output folder** to find individual PNGs. Copy these to another folder if you want to keep a particular translation. The reader prefers an edited PNG when a matching file exists in `output\edited`.
 
@@ -130,6 +138,30 @@ Use File Explorer to remove files. Wait for translation to finish. Close the app
 
 If you used Delete in File Explorer, check the Recycle Bin for a missing file. Large folders and some drives can bypass it.
 
+## Read and send chapters from a phone or tablet
+
+1. Connect both devices to the same trusted home WiFi. Open Raphael Sensei on Windows. Create a series if needed.
+2. Choose **Phone** beside **Refresh**. Select the home network adapter and choose **Start sharing**. If Windows asks, allow access on private networks only.
+3. Scan the QR code with the phone camera or open the copied link. Keep the computer awake and the app running.
+4. Tap a cover, pick a chapter and choose **Read chapter**. Use **+** and **−** to zoom. Drag to pan. Tap **Reset** to fit the page. Tap **Refresh** to see new pages.
+5. For uploads, select the series and open **Send to selected series**. Choose ZIP, CBZ, JPEG, PNG or WebP files. Select **Fast** or **Quality**, then **Send and translate**. The computer processes one upload at a time. Check **Activity** on Windows if a job fails.
+6. Choose **Sharing** and **Stop sharing** when finished. Closing the pairing window keeps sharing active. Stopping sharing disconnects readers and discards waiting uploads. Let jobs finish first.
+
+The link grants access to the whole translated library and uploads. HTTP traffic is unencrypted. Keep the link private. Each session has a new link. If the phone cannot connect, check the selected adapter and avoid guest WiFi that isolates devices.
+
+### Local API
+
+Use the address before `/#` as the base URL. Send the part after `#` in the header `Authorization: Bearer TOKEN`. Use the session link shown in **Phone**.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/library` | Series IDs, titles, chapters and ordered page IDs. |
+| `GET /api/page/ID` | Translated PNG. An edited copy takes priority. |
+| `POST /api/translate?book=ID&mode=fast&name=chapter.cbz` | Send raw file bytes with Content-Length. Encode each query value. Choose `fast` or `quality`. A successful upload returns HTTP 202 and a job ID. |
+| `GET /api/jobs` | The last 30 uploads in this session and their status. |
+
+The upload limit is 700 MB per archive or 64 MiB per image. The queue holds six waiting files up to 1.4 GB combined. Retry later if the server returns HTTP 429.
+
 ## Command menu and troubleshooting
 
 Open `02_Library.cmd` for the extra controls. Use one translation session at a time. Type a series number and press Enter. At the library screen, **N** creates a series and **Q** quits.
@@ -153,7 +185,7 @@ If the library looks empty, check that you opened the right installation and ser
 
 The app uses `adm-zip` for archives and `@napi-rs/canvas` for images and lettering. It runs models through `onnxruntime-node`, `node-llama-cpp` and llama.cpp. Setup downloads the weights separately.
 
-Index Translate drafts the English. Quality mode uses Qwen3 VL to check the draft against the page. Magi matches visible characters to text. For sound effects, Quality compares several sizes and angles. The reviewer checks the English lettering against the source. Uncertain effects can stay in Japanese. LaMa estimates what was behind the original lettering. Names, speakers, implied subjects and artwork can still be wrong. Check important passages against the original.
+Index Translate drafts the English. Quality mode uses Qwen3 VL to check the draft against the page. Magi matches visible characters to text. Fast replaces familiar sounds when the reading is clear. Quality compares crops at several sizes and angles. It looks for detached strokes and voicing marks before repairing the background. The reviewer checks the English lettering against the source. Uncertain effects can stay in Japanese. LaMa estimates what was behind the original lettering. Names, speakers, implied subjects and artwork can still be wrong. Check important passages against the original.
 
 Setup can install a CUDA runtime for supported NVIDIA drivers. The Vulkan reviewer is also available. If the computer feels slow, set `overlapDraft`, `overlapTracking` and `overlapRepair` to `false` in `settings.json`. Restart the app after editing the file.
 

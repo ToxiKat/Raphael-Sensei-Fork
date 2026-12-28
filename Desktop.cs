@@ -13,8 +13,8 @@ using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyTitle("Raphael Sensei")]
 [assembly: System.Reflection.AssemblyProduct("Raphael Sensei")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-alpha.7")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.7")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.1")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.9")]
 partial class Shelf : Form {
     const string Brand="Raphael Sensei";
     static readonly string home=AppDomain.CurrentDomain.BaseDirectory;
@@ -111,6 +111,8 @@ partial class Shelf : Form {
             if(settings.TryGetValue("lettering",out value)&&Convert.ToString(value)=="classic")lettering.SelectedIndex=1;
         }
         StyleLibrary();
+        phone.Click+=(s,e)=>Safe(Pair);
+        FormClosed+=(s,e)=>StopPhone();
         titles.SelectedIndexChanged+=(s,e)=>Safe(Reload);
         chapters.SelectedIndexChanged+=(s,e)=>read.Enabled=Choice!=null;
         create.Click+=(s,e)=>Safe(NewSeries);
@@ -220,25 +222,28 @@ partial class Shelf : Form {
             if(d.ShowDialog(this)==DialogResult.OK)Translate(d.FileNames);
         }
     }
-    void Translate(string[] files){
+    void Translate(string[] files,Series remote=null,string requested=null){
         if(busy)return;
-        if(Selected==null)NewSeries();
-        if(Selected==null)return;
-        if(files.Length>0&&MessageBox.Show(this,"Import "+files.Length+" file(s) into "+Selected.Title+" and translate pending pages?","Confirm series",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+        if(remote==null&&Selected==null)NewSeries();
+        var target=remote??Selected;
+        var fast=requested!=null?requested=="fast":mode.SelectedIndex==1;
+        if(target==null)return;
+        if(remote==null&&files.Length>0&&MessageBox.Show(this,"Import "+files.Length+" file(s) into "+target.Title+" and translate pending pages?","Confirm series",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
         var rt=Path.Combine(root,@"runtime\node-v24.24.0-win-x64");
         var node=Path.Combine(rt,"node.exe");
         if(!File.Exists(node))throw new IOException("Run 01_Setup.cmd first.");
         var manifest=json.Deserialize<Dictionary<string,Dictionary<string,object>>>(File.ReadAllText(Path.Combine(root,"assets.json")));
-        string key=mode.SelectedIndex==1?"2B.":"9B.";
+        string key=fast?"2B.":"9B.";
         var model=manifest.Keys.First(k=>k.Contains(key));
         var localModel=new FileInfo(Path.Combine(root,"models",model));
         if(!localModel.Exists||localModel.Length!=Convert.ToInt64(manifest[model]["size"])){
-            MessageBox.Show(this,"Run 01_Setup.cmd and choose "+(mode.SelectedIndex==1?"3 for Fast.":"2 for Quality.")+" Setup checks existing files first.",Brand);
+            if(remote!=null)throw new IOException("Run setup for "+requested+" mode.");
+            MessageBox.Show(this,"Run 01_Setup.cmd and choose "+(fast?"3 for Fast.":"2 for Quality.")+" Setup checks existing files first.",Brand);
             return;
         }
         var preset=lettering.SelectedIndex==1?"classic":"manga";
-        var profile=mode.SelectedIndex==1?"fast":"quality";
-        activeBook=Selected.Folder;activeTitle=Selected.Title;
+        var profile=fast?"fast":"quality";
+        activeBook=target.Folder;activeTitle=target.Title;
         var start=new ProcessStartInfo(node,"desktop.mjs "+Path.GetFileName(activeBook)+" "+preset+" "+profile){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
@@ -248,7 +253,7 @@ partial class Shelf : Form {
         var payload=Encoding.UTF8.GetBytes(json.Serialize(files));
         busy=true;
         mode.Enabled=lettering.Enabled=create.Enabled=add.Enabled=run.Enabled=input.Enabled=false;
-        status.Text="Translating into "+Selected.Title+". You can read saved pages while you wait.";
+        status.Text="Translating into "+target.Title+". You can read saved pages while you wait.";
         log.Clear();log.Visible=true;
         log.AppendText("Starting "+profile+" mode for "+activeTitle+"."+Environment.NewLine);
         var worker=new System.ComponentModel.BackgroundWorker();
@@ -272,11 +277,17 @@ partial class Shelf : Form {
             status.Text=e.Error!=null||(int)e.Result!=0?"Translation stopped. Check the message below.":
                 "Finished processing "+activeTitle+".";
             if(e.Error!=null||(int)e.Result!=0)log.Visible=true;
+            if(reportPhone!=null){
+                reportPhone(e.Error==null&&(int)e.Result==0?"Finished":"Failed. See Activity on the computer.",true);
+                reportPhone=null;
+            }
             worker.Dispose();
+            if(waiting!=null&&host!=null){var job=waiting;waiting=null;ReceivePhone(host,job);}
         }));
         worker.RunWorkerAsync();
     }
     void Report(string line,bool error){
+        if(reportPhone!=null&&line!=null&&line.StartsWith("Page "))reportPhone(line,false);
         if(String.IsNullOrWhiteSpace(line))return;
         if(line.StartsWith("Page ")&&line.Contains(" saved.")){
             if(Selected!=null&&Selected.Folder==activeBook)Safe(Reload);
@@ -287,62 +298,230 @@ partial class Shelf : Form {
         else if(!error&&!line.StartsWith("GPU memory: ")&&!line.StartsWith("Hardware: ")&&!line.StartsWith("Translation backend: ")&&!line.StartsWith("Visual review: "))return;
         log.AppendText(line+Environment.NewLine);
     }
+    sealed class CanvasPage : Panel {
+        public Bitmap Image;
+        public Action<int> Turn;
+        public Action<int> Percent;
+        float zoom=1, dx, dy;
+        bool wide, moved;
+        Point anchor;
+        float startX,startY;
+        public CanvasPage(){DoubleBuffered=true;Dock=DockStyle.Fill;ResizeRedraw=true;TabStop=true;}
+        float ScaleForPage(){
+            float width=ClientSize.Width/(float)Image.Width;
+            return Math.Max(.001f,wide?width:Math.Min(width,ClientSize.Height/(float)Image.Height))*zoom;
+        }
+        void UpdateView(){
+            if(Image==null)return;
+            var k=ScaleForPage();
+            float x=Math.Max(0,(k*Image.Width-Width)/2),y=Math.Max(0,(k*Image.Height-Height)/2);
+            dx=Math.Min(x,Math.Max(-x,dx));dy=Math.Min(y,Math.Max(-y,dy));
+            Cursor=x+y>0?Cursors.Hand:Cursors.Default;
+            Percent((int)Math.Round(zoom*100));Invalidate();
+        }
+        public void Home(bool width){
+            wide=width;zoom=1;TopOfPage();
+        }
+        public void TopOfPage(){dx=0;dy=float.MaxValue;UpdateView();}
+        public void Zoom(float step,int x,int y){
+            if(Image==null)return;
+            var old=zoom;zoom=Math.Max(.5f,Math.Min(8,zoom*step));
+            dx=(dx-x)*zoom/old+x;dy=(dy-y)*zoom/old+y;UpdateView();Focus();
+        }
+        public void ReloadImage(string file,bool keep){
+            using(var stream=File.OpenRead(file))
+            using(var src=System.Drawing.Image.FromStream(stream)){
+                var old=Image;Image=new Bitmap(src);if(old!=null)old.Dispose();
+            }
+            if(keep)UpdateView();else TopOfPage();
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            if(Image==null)return;
+            var k=ScaleForPage();float w=Image.Width*k,h=Image.Height*k;
+            e.Graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            e.Graphics.DrawImage(Image,(Width-w)/2+dx,(Height-h)/2+dy,w,h);
+        }
+        protected override void OnResize(EventArgs e){base.OnResize(e);UpdateView();}
+        protected override void OnMouseDown(MouseEventArgs e){
+            if(e.Button!=MouseButtons.Left)return;
+            Focus();Capture=true;moved=false;anchor=e.Location;startX=dx;startY=dy;
+        }
+        protected override void OnMouseMove(MouseEventArgs e){
+            if(!Capture||e.Button!=MouseButtons.Left)return;
+            int x=e.X-anchor.X,y=e.Y-anchor.Y;
+            if(!moved&&Math.Abs(x)+Math.Abs(y)<5)return;
+            moved=true;dx=startX+x;dy=startY+y;UpdateView();
+        }
+        protected override void OnMouseUp(MouseEventArgs e){
+            if(e.Button!=MouseButtons.Left||!Capture)return;
+            Capture=false;
+            if(!moved&&Math.Abs(e.X-anchor.X)+Math.Abs(e.Y-anchor.Y)<5)Turn(e.X<Width/2?-1:1);
+        }
+        protected override void OnMouseWheel(MouseEventArgs e){
+            if((ModifierKeys&Keys.Control)!=0)Zoom(e.Delta>0?1.25f:.8f,e.X-Width/2,e.Y-Height/2);
+            else {dy+=e.Delta;UpdateView();}
+        }
+        protected override void Dispose(bool disposing){if(disposing&&Image!=null)Image.Dispose();base.Dispose(disposing);}
+    }
     void Read(){
         if(Choice==null)return;
         var pages=Choice.Files;
-        var marker=Path.Combine(Selected.Folder,"reading.txt");
-        int index=0;
-        if(File.Exists(marker)){
-            var last=File.ReadAllText(marker);
-            index=Math.Max(0,Array.FindIndex(pages,f=>Path.GetFileName(f)==last));
-        }
+        var folder=Selected.Folder;
+        var dir=Path.Combine(folder,"output");
+        var group=GroupName(pages[0]);
+        var marker=Path.Combine(folder,"reading.txt");
+        var last=File.Exists(marker)?File.ReadAllText(marker):"";
+        int index=Math.Max(0,Array.FindIndex(pages,f=>Path.GetFileName(f)==last));
         using(var view=new Form{Icon=this.Icon,Text=Brand+"   /   "+Selected.Title+"   /   "+Choice.Title,Font=Font,WindowState=FormWindowState.Maximized,BackColor=ink,KeyPreview=true,MinimumSize=new Size(650,430)}){
             var prev=ActionButton("Previous");var next=ActionButton("Next");var fit=ActionButton("Fit width");
-            var close=ActionButton("Library");
+            var close=ActionButton("Library");var scan=ActionButton("Refresh");
+            var minus=ActionButton("−");var plus=ActionButton("+");var reset=ActionButton("Reset");
+            minus.AccessibleName="Zoom out";plus.AccessibleName="Zoom in";
             var count=Caption("",12);count.ForeColor=Color.White;
-            var panel=new Panel{AutoScroll=true,Dock=DockStyle.Fill};
-            var picture=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom};
-            panel.Controls.Add(picture);
-            view.Controls.Add(Stack(Row(prev,count,next,fit,close),panel));
-            bool wide=false;
-            Action layout=()=>{
-                if(picture.Image==null||panel.ClientSize.Width<40)return;
-                panel.AutoScrollPosition=Point.Empty;
-                var img=picture.Image;
-                double ratio=(panel.ClientSize.Width-SystemInformation.VerticalScrollBarWidth)/(double)img.Width;
-                if(!wide)ratio=Math.Min(ratio,panel.ClientSize.Height/(double)img.Height);
-                picture.Size=new Size((int)(img.Width*ratio),(int)(img.Height*ratio));
-                picture.Location=new Point(Math.Max(0,(panel.ClientSize.Width-picture.Width)/2),Math.Max(0,(panel.ClientSize.Height-picture.Height)/2));
-            };
-            Action<int> show=delta=>Safe(()=>{
-                var pos=Math.Min(pages.Length-1,Math.Max(0,index+delta));
-                using(var stream=File.OpenRead(pages[pos]))
-                using(var img=Image.FromStream(stream)){
-                    var old=picture.Image;
-                    picture.Image=new Bitmap(img);
-                    if(old!=null)old.Dispose();
+            var level=Caption("100%",11);level.ForeColor=Color.White;
+            var page=new CanvasPage();
+            page.Percent=n=>level.Text=n+"%";
+            var tools=Row(prev,count,next,scan,minus,level,plus,fit,reset,close);
+            foreach(var button in tools.Controls.OfType<Button>()){
+                button.MinimumSize=new Size(42,38);button.Size=new Size(42,38);button.Padding=new Padding(6,3,6,3);
+            }
+            tools.WrapContents=true;
+            view.Controls.Add(Stack(tools,page));
+            Action<int,bool> show=(delta,rescan)=>Safe(()=>{
+                var list=pages;
+                int pos=Math.Min(pages.Length-1,Math.Max(0,index+delta));
+                var current=Path.GetFileName(pages[index]);
+                if(rescan){
+                    list=Directory.GetFiles(dir,"*.png").Where(f=>GroupName(f)==group&&Regex.IsMatch(f,@"-(quality|fast)\.png$"))
+                      .OrderBy(f=>SortKey(Path.GetFileName(f))).Select(f=>{
+                        var edit=Path.Combine(dir,"edited",Path.GetFileName(f));
+                        return File.Exists(edit)?edit:f;
+                      }).ToArray();
+                    if(list.Length==0)throw new IOException("This chapter has no saved pages.");
+                    pos=Array.FindIndex(list,f=>Path.GetFileName(f)==current);
+                    if(pos<0)pos=Math.Min(index,list.Length-1);
                 }
-                index=pos;
+                page.ReloadImage(list[pos],rescan&&Path.GetFileName(list[pos])==current);
+                pages=list;index=pos;
                 count.Text=(index+1)+" / "+pages.Length;
-                prev.Enabled=index>0;next.Enabled=index<pages.Length-1;
-                layout();panel.Focus();
+                prev.Enabled=index>0;next.Enabled=index<pages.Length-1;page.Focus();
             });
-            prev.Click+=(s,e)=>show(-1);next.Click+=(s,e)=>show(1);
-            fit.Click+=(s,e)=>{wide=!wide;fit.Text=wide?"Fit page":"Fit width";layout();panel.Focus();};
+            page.Turn=d=>show(d,false);
+            prev.Click+=(s,e)=>show(-1,false);next.Click+=(s,e)=>show(1,false);
+            scan.Click+=(s,e)=>show(0,true);
+            minus.Click+=(s,e)=>page.Zoom(.8f,0,0);plus.Click+=(s,e)=>page.Zoom(1.25f,0,0);
+            fit.Click+=(s,e)=>{page.Home(true);page.Focus();};
+            reset.Click+=(s,e)=>{page.Home(false);page.Focus();};
             close.Click+=(s,e)=>view.Close();
             view.KeyDown+=(s,e)=>{
                 if(e.KeyCode==Keys.Escape)view.Close();
-                else if(e.KeyCode==Keys.Right||e.KeyCode==Keys.PageDown)show(1);
-                else if(e.KeyCode==Keys.Left||e.KeyCode==Keys.PageUp)show(-1);
+                else if(e.KeyCode==Keys.Right||e.KeyCode==Keys.PageDown)show(1,false);
+                else if(e.KeyCode==Keys.Left||e.KeyCode==Keys.PageUp)show(-1,false);
+                else if(e.KeyCode==Keys.F5)show(0,true);
+                else if(e.KeyCode==Keys.Oemplus||e.KeyCode==Keys.Add)page.Zoom(1.25f,0,0);
+                else if(e.KeyCode==Keys.OemMinus||e.KeyCode==Keys.Subtract)page.Zoom(.8f,0,0);
+                else if(e.KeyCode==Keys.D0||e.KeyCode==Keys.NumPad0)page.Home(false);
                 else return;
                 e.SuppressKeyPress=true;
             };
-            picture.MouseClick+=(s,e)=>show(e.X<picture.Width/2?-1:1);
-            panel.SizeChanged+=(s,e)=>layout();
-            view.Shown+=(s,e)=>show(0);
+            view.Shown+=(s,e)=>show(0,false);
             view.ShowDialog(this);
-            if(picture.Image!=null){picture.Image.Dispose();File.WriteAllText(marker,Path.GetFileName(pages[index]));}
+            if(page.Image!=null)File.WriteAllText(marker,Path.GetFileName(pages[index]));
         }
+    }
+    readonly Button phone=ActionButton("Phone");
+    Process host;
+    Form pairing;
+    Dictionary<string,string> waiting;
+    Action<string,bool> reportPhone;
+    void StopPhone(){
+        waiting=null;
+        if(host!=null){
+            try{host.StandardInput.Close();}catch{}
+            host=null;
+        }
+        phone.Text="Phone";
+    }
+    void SendPhone(Process p,string id,string status,bool done){
+        if(p!=host)return;
+        try{p.StandardInput.WriteLine(json.Serialize(new {id=id,status=status,done=done}));}catch(IOException){}
+    }
+    void ReceivePhone(Process p,Dictionary<string,string> request){
+        if(busy){waiting=request;return;}
+        var series=titles.Items.Cast<Series>().FirstOrDefault(t=>Path.GetFileName(t.Folder)==request["book"]);
+        if(series==null){SendPhone(p,request["id"],"Refresh the desktop library.",true);return;}
+        try{
+            reportPhone=(message,done)=>SendPhone(p,request["id"],message,done);
+            Translate(new[]{request["file"]},series,request["mode"]);
+            reportPhone("Translating",false);
+        }catch(Exception ex){
+            reportPhone=null;
+            SendPhone(p,request["id"],"Check setup and the selected series.",true);
+            log.AppendText(ex.Message+Environment.NewLine);
+        }
+    }
+    void Pair(){
+        if(pairing!=null){pairing.Show();pairing.Activate();return;}
+        var dialog=new Form{Text="Phone and tablet",Icon=Icon,Font=Font,ClientSize=new Size(490,535),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false};
+        pairing=dialog;
+        var addresses=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+        foreach(var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up).OrderBy(n=>n.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211?0:1)){
+            foreach(var item in nic.GetIPProperties().UnicastAddresses){
+                var ip=item.Address.ToString();
+                if(item.Address.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork&&Regex.IsMatch(ip,@"^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)"))addresses.Items.Add(ip+"   "+nic.Name);
+            }
+        }
+        addresses.Items.Add("127.0.0.1   This computer only");addresses.SelectedIndex=0;
+        var help=new Label{Text="Use trusted home WiFi. Anyone with this link can read and upload. HTTP traffic is unencrypted."};
+        var toggle=ActionButton("Start sharing",true);
+        var qr=new PictureBox{SizeMode=PictureBoxSizeMode.CenterImage,BackColor=Color.White};
+        var link=new TextBox{ReadOnly=true};
+        var copy=ActionButton("Copy link");
+        var detail=new Label{Text="Select your network and start sharing."};
+        help.SetBounds(18,12,455,54);addresses.SetBounds(18,70,275,32);toggle.Location=new Point(306,63);
+        qr.SetBounds(94,117,302,302);link.SetBounds(18,434,333,32);copy.Location=new Point(358,427);detail.SetBounds(18,479,460,52);
+        dialog.Controls.AddRange(new Control[]{help,addresses,toggle,qr,link,copy,detail});
+        copy.Click+=(s,e)=>{if(link.TextLength>0)Safe(()=>Clipboard.SetText(link.Text));};
+        Action stop=()=>{
+            StopPhone();toggle.Text="Start sharing";addresses.Enabled=true;link.Clear();
+            if(qr.Image!=null){qr.Image.Dispose();qr.Image=null;}
+            detail.Text="Sharing stopped. Check pending uploads before trying again.";
+        };
+        toggle.Click+=(s,e)=>Safe(()=>{
+            if(host!=null){stop();return;}
+            var rt=Path.Combine(root,@"runtime\node-v24.24.0-win-x64");
+            var start=new ProcessStartInfo(Path.Combine(rt,"node.exe"),"lib/phone.mjs "+addresses.Text.Split(' ')[0]){
+                WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+                RedirectStandardOutput=true,StandardOutputEncoding=Encoding.UTF8};
+            var p=new Process{StartInfo=start,EnableRaisingEvents=true};
+            p.OutputDataReceived+=(o,a)=>{
+                if(a.Data==null||IsDisposed||!IsHandleCreated)return;
+                BeginInvoke(new Action(()=>Safe(()=>{
+                    if(host!=p)return;
+                    var msg=json.Deserialize<Dictionary<string,string>>(a.Data);
+                    if(msg.ContainsKey("error")){stop();detail.Text=msg["error"];return;}
+                    if(msg.ContainsKey("book")){ReceivePhone(p,msg);return;}
+                    link.Text=msg["link"];detail.Text="Scan on the same WiFi. Close this window to keep sharing. Use Stop sharing to disconnect.";
+                    if(msg["qr"]==""){detail.Text="Open the copied link on your other device.";return;}
+                    var rows=msg["qr"].Split('/');int unit=300/(rows.Length+8);
+                    var img=new Bitmap(unit*(rows.Length+8),unit*(rows.Length+8));
+                    using(var g=Graphics.FromImage(img)){
+                        g.Clear(Color.White);
+                        for(int y=0;y<rows.Length;y++)for(int x=0;x<rows.Length;x++)
+                            if(rows[y][x]=='1')g.FillRectangle(Brushes.Black,(x+4)*unit,(y+4)*unit,unit,unit);
+                    }
+                    qr.Image=img;
+                })));
+            };
+            p.Exited+=(o,a)=>{
+                if(!IsDisposed&&IsHandleCreated)BeginInvoke(new Action(()=>{if(host==p){stop();detail.Text="Sharing ended. Check your network and setup.";}p.Dispose();}));
+            };
+            p.Start();host=p;p.BeginOutputReadLine();phone.Text="Sharing";toggle.Text="Stop sharing";addresses.Enabled=false;
+            detail.Text="Starting sharing...";
+        });
+        dialog.FormClosing+=(s,e)=>{if(host!=null&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;dialog.Hide();}};
+        dialog.FormClosed+=(s,e)=>pairing=null;
+        dialog.Show(this);
     }
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] static void Main(string[] args){
